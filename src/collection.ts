@@ -8,8 +8,10 @@ import {
   writePrivateFile,
 } from "./shared/session-store/index.js";
 import { z } from "zod";
+import { attendanceDetailSchema, type AttendanceDetail } from "./attendance.js";
 import {
   calendarEventSchema,
+  isCalendarNotification,
   calendarEventIdFromNotificationUrl,
   calendarWeekSchema,
   type CalendarEvent,
@@ -52,6 +54,7 @@ const notificationDetailSchema = z.discriminatedUnion("kind", [
   collectedNewsDetailSchema,
   collectedCalendarDetailSchema,
   calendarWeekSchema,
+  ...attendanceDetailSchema.options,
 ]);
 
 const collectedNotificationSchema = notificationSchema
@@ -164,6 +167,11 @@ export type CollectionSource = {
   getMessage(id: number, signal: AbortSignal): Promise<z.infer<typeof messageDetailSchema>>;
   getNotifications(signal: AbortSignal): Promise<z.infer<typeof notificationsDataSchema>>;
   /** Resolve notification references for the high-level collection workflow. */
+  resolveAttendanceDetail?: (
+    notificationId: number,
+    signal: AbortSignal,
+    notification?: z.infer<typeof notificationSchema>,
+  ) => Promise<AttendanceDetail>;
   resolveNewsItem?: (
     notificationId: number,
     signal: AbortSignal,
@@ -485,7 +493,7 @@ async function resolveCollectedNotification(
     }
   }
 
-  if (item.type === "CalendarV2" || item.type === "CalendarV2EventCreated") {
+  if (isCalendarNotification(item)) {
     const wholeWeek =
       !calendarEventIdFromNotificationUrl(item.url) &&
       /^\/?#\/calendarv2\/whole_week\?/i.test(item.url);
@@ -543,7 +551,28 @@ async function resolveCollectedNotification(
     }
   }
 
-  return collectedNotificationSchema.parse({ ...item, detailStatus: "not_supported" });
+  if (
+    (item.type === "AbsenceRecorded" || item.type === "LeaveRequestUpdated") &&
+    source.resolveAttendanceDetail
+  ) {
+    const detail = attendanceDetailSchema.parse(
+      await source.resolveAttendanceDetail(item.id, signal, item),
+    );
+    return collectedNotificationSchema.parse({ ...item, detailStatus: "resolved", detail });
+  }
+
+  // Message bodies are collected separately; retain the legacy metadata-only status.
+  if (item.type === "MessageCreated")
+    return collectedNotificationSchema.parse({ ...item, detailStatus: "not_supported" });
+  return collectedNotificationSchema.parse({
+    ...item,
+    detailStatus: "pending",
+    detailError: {
+      code: "NOT_FOUND",
+      message:
+        "No verified read resolver is available for this notification type; retained for inspection and retry.",
+    },
+  });
 }
 
 /** The caller holds the authenticated account lock for this entire operation. */

@@ -8,6 +8,47 @@ import { type CalendarEvent } from "../src/calendar.js";
 import { type NewsItem } from "../src/news.js";
 import { InfoMentorError, throwIfAborted, type Notifications } from "../src/session.js";
 
+test("attendance collection resolves verified detail instead of leaving metadata pending", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "infomentor-attendance-collection-"));
+  try {
+    const { source, state } = sourceFor(join(directory, "session.json"));
+    state.notificationKind = "AbsenceRecorded";
+    state.notificationUrl = "/#/attendance/tab/pastAttendance/show/42";
+    Object.assign(source, {
+      resolveAttendanceDetail: async (
+        _id: number,
+        _signal: AbortSignal,
+        notification: Notifications["notifications"][number],
+      ) => ({
+        kind: "absence",
+        childId: "first",
+        notification,
+        retrievedAt: new Date().toISOString(),
+        record: {
+          id: 42,
+          shortDate: "Today",
+          longDate: "Synthetic date",
+          time: null,
+          subject: null,
+          reason: "Absent",
+          comment: "Detail",
+          registeredByName: null,
+          establishmentName: null,
+          minutes: null,
+          halfDaysCount: null,
+        },
+      }),
+    });
+    const result = await collectUpdates({ includeExisting: true }, source);
+    const updates = result.updates.filter((x) => x.kind === "notification");
+    assert.ok(updates.length > 0);
+    for (const update of updates)
+      if (update.kind === "notification") assert.equal(update.data.detailStatus, "resolved");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 const summary = (id: number, version = 0) => ({
   id,
   messageContextType: "General",
@@ -33,7 +74,7 @@ function sourceFor(sessionFile: string) {
     renameDuringScan: false,
     detailReads: 0,
     messageVersion: 0,
-    notificationKind: "MessageCreated" as "MessageCreated" | "NewsItem" | "CalendarV2EventCreated",
+    notificationKind: "MessageCreated" as string,
     notificationUrl: "/#/message/show/11",
     skipped: { timetable: 0, messages: 0, notifications: 0 },
   };
@@ -142,7 +183,11 @@ function sourceFor(sessionFile: string) {
         appType: state.notificationKind === "NewsItem" ? "News" : "Message",
         state: "Cleared",
         type: state.notificationKind,
-        url: state.notificationUrl,
+        url:
+          state.notificationKind.startsWith("CalendarV2") &&
+          state.notificationUrl === "/#/message/show/11"
+            ? "/#/calendarv2/whole_week?selectedYear=2026&selectedWeek=37&eventId=9003"
+            : state.notificationUrl,
         pupilIM2Id: 1,
         pupilSourceId: "first",
         currentlySelectedPupil: state.selected === "first",
@@ -473,6 +518,45 @@ test("pending baseline surfaces every supported item-local error and absent reso
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+for (const notificationType of [
+  "CalendarV2UpcomingEvent",
+  "AbsenceRecorded",
+  "LeaveRequestUpdated",
+  "ConferenceAvailable",
+  "FutureProviderType",
+]) {
+  test(`notification family ${notificationType} remains resolved or inspectable across cursors`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), "infomentor-type-"));
+    try {
+      const { source, state } = sourceFor(join(directory, "session.json"));
+      state.notificationKind = notificationType;
+      state.notificationUrl =
+        "/#/calendarv2/whole_week?selectedYear=2026&selectedWeek=37&eventId=9003";
+      const result = await collectUpdates({}, source);
+      collectionSchema.parse(result);
+      const notice = result.updates.find((item) => item.kind === "notification");
+      // Resolved baseline is intentionally quiet; pending references must surface.
+      if (notificationType === "CalendarV2UpcomingEvent") {
+        const existing = await collectUpdates({ includeExisting: true }, source);
+        const resolved = existing.updates.find((item) => item.kind === "notification");
+        assert.equal(resolved?.data.detailStatus, "resolved");
+        assert.equal(resolved?.data.detail?.kind, "calendar");
+      } else {
+        assert.equal(notice?.data.detailStatus, "pending");
+        assert.ok(notice?.data.detailError?.message);
+        const retry = await collectUpdates({ cursor: result.cursor }, source);
+        assert.ok(
+          retry.updates.some(
+            (item) => item.kind === "notification" && item.data.detailStatus === "pending",
+          ),
+        );
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
 
 const subtest = async (_name: string, work: () => Promise<void>): Promise<void> => work();
 

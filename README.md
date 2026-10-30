@@ -1,7 +1,8 @@
 # InfoMentor MCP
 
-Release candidate: `1.2.0` (Git tag available; npm publication is pending publisher authorization).
-The npm `latest` version remains `1.1.0`; the `1.2.0` examples below become usable once publication succeeds.
+Release candidate: `1.3.0`; publication is a separate maintainer-controlled step.
+The last verified npm release is `1.2.0`. Version-pinned `1.3.0` examples below
+require the matching release to be published first.
 
 A local MCP server for Swedish InfoMentor parent accounts. It uses InfoMentor's
 HTTPS endpoints directly; it does not use Playwright, browser automation, or a
@@ -14,7 +15,7 @@ remote credential relay.
 
 The project supports both a conventional npm distribution and a source checkout:
 
-- **npm / `npx`:** Node.js 20+ runs the built `dist/cli.js` entrypoint. Bun is
+- **npm / `npx`:** Node.js 20.16+ runs the built `dist/cli.js` entrypoint. Bun is
   not required by users.
 - **Source checkout:** Bun 1.4.2 runs the TypeScript source through the included
   launcher. This remains useful for development and troubleshooting.
@@ -48,21 +49,21 @@ of this package and must be handled by a separate authorized workflow.
 
 The published package is a local, host-neutral MCP stdio server. An MCP host
 starts it as a child process; it keeps credentials and session state on the
-user's machine and calls InfoMentor directly over HTTPS. It exposes nine
+user's machine and calls InfoMentor directly over HTTPS. It exposes ten
 ordinary tools by default, with advanced and setup tools available only when
 explicitly enabled. No hosted HTTP service, browser automation, or remote
 credential relay is required.
 
 ## Install and configure with npm
 
-The recommended user path is the published npm package. Node.js 20+ and npm
+The recommended user path is the published npm package. Node.js 20.16+ and npm
 are required; Bun is not required.
 
 First verify the package from a terminal:
 
 ```sh
-npx -y infomentor-se-mcp@1.2.0 --version
-npx -y infomentor-se-mcp@1.2.0 --help
+npx -y infomentor-se-mcp@1.3.0 --version
+npx -y infomentor-se-mcp@1.3.0 --help
 ```
 
 Then add the server to the MCP host's configuration. This is the standard
@@ -73,7 +74,7 @@ stdio shape used by Claude Desktop, Cursor, Hermes, and other MCP hosts:
   "mcpServers": {
     "infomentor": {
       "command": "npx",
-      "args": ["-y", "infomentor-se-mcp@1.2.0"],
+      "args": ["-y", "infomentor-se-mcp@1.3.0"],
       "env": {
         "INFOMENTOR_SE_SESSION_PATH": "/absolute/path/infomentor-session.json",
         "INFOMENTOR_SE_CREDENTIALS_FILE": "/absolute/path/credentials.json"
@@ -83,7 +84,7 @@ stdio shape used by Claude Desktop, Cursor, Hermes, and other MCP hosts:
 }
 ```
 
-Use absolute paths. The exact `@1.2.0` version keeps the host reproducible;
+Use absolute paths. The exact `@1.3.0` version keeps the host reproducible;
 change it deliberately when upgrading. `@latest` is also supported when you
 prefer automatic adoption of the newest published version.
 
@@ -96,7 +97,7 @@ MCP host after changing its command or environment.
 To expose the opt-in advanced tools, add the `serve` command and flag:
 
 ```json
-"args": ["-y", "infomentor-se-mcp@1.2.0", "serve", "--allow-advanced-tools"]
+"args": ["-y", "infomentor-se-mcp@1.3.0", "serve", "--allow-advanced-tools"]
 ```
 
 Only enable `--allow-setup-tools` when the host must expose login, setup-status,
@@ -163,18 +164,19 @@ Node entrypoint instead.
 
 ## Advanced and setup tools
 
-The default server exposes nine everyday account, school-data, news, and collection
+The default server exposes ten everyday account, school-data, news, and collection
 tools. Lower-level message and notification/detail tools are hidden unless the
 host explicitly appends `--allow-advanced-tools` to `serve`:
 
-| Advanced tool                   | Purpose                                                                   |
-| ------------------------------- | ------------------------------------------------------------------------- |
-| `infomentor_get_messages`       | List messages in a verified child context, with paging and search.        |
-| `infomentor_get_message`        | Read one message body in a verified child context.                        |
-| `infomentor_get_notifications`  | Read the available notifications in a verified child context.             |
-| `infomentor_get_news_item`      | Resolve a `NewsItem` notification ID to its full article.                 |
-| `infomentor_get_calendar_event` | Resolve a `CalendarV2` notification with an event ID to its exact event.  |
-| `infomentor_get_calendar_week`  | Read the complete linked week for a whole-week `CalendarV2` notification. |
+| Advanced tool                      | Purpose                                                                                        |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `infomentor_get_messages`          | List messages in a verified child context, with paging and search.                             |
+| `infomentor_get_message`           | Read one message body in a verified child context.                                             |
+| `infomentor_get_notifications`     | Read the available notifications in a verified child context.                                  |
+| `infomentor_get_news_item`         | Resolve a `NewsItem` notification ID to its full article.                                      |
+| `infomentor_get_calendar_event`    | Resolve a `CalendarV2` notification with an event ID to its exact event.                       |
+| `infomentor_get_calendar_week`     | Read the complete linked week for a whole-week `CalendarV2` notification.                      |
+| `infomentor_get_attendance_detail` | Resolve an exact absence or leave-request notification; restores the original child selection. |
 
 By default the server does not expose account setup mutations either. Append
 `--allow-setup-tools` to `serve` only when the MCP host must perform login,
@@ -186,9 +188,27 @@ With setup tools enabled, the server additionally exposes
 `infomentor_logout`. Login returns immediately; check setup status rather than
 busy-polling.
 
-With both flags enabled, the server exposes all 19 tools. The surface is
-9 tools by default, 15 with advanced tools, 13 with setup tools, or 19 with both
+With both flags enabled, the server exposes all 21 tools. The surface is
+10 tools by default, 17 with advanced tools, 14 with setup tools, or 21 with both
 flags. Calendar-week support is included in `1.2.0`.
+
+## Notification resolver matrix
+
+| Family                                                            | Resolution                                                                                  |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `NewsItem`                                                        | Full news article                                                                           |
+| `CalendarV2`, `CalendarV2EventCreated`, `CalendarV2UpcomingEvent` | Exact event or linked whole week; requires a local calendar route                           |
+| Other `CalendarV2*` types with `appType: CalendarV2`              | Same validated calendar route handling                                                      |
+| `AbsenceRecorded`, `LeaveRequestUpdated`                          | Exact provider record, including comments/status; verified child context restored afterward |
+| `ConferenceAvailable`                                             | Pending: provider endpoints return empty bodies; no verified content schema                 |
+| Unknown types                                                     | Pending, inspectable and retried; never silently acknowledged                               |
+| `MessageCreated`                                                  | Legacy metadata-only `not_supported`; message bodies are collected separately               |
+
+Pending references preserve provider type, appType, URL, child metadata, and a
+safe `detailError`. The existing output schema remains compatible. Downstream
+consumers must not ledger pending references as complete. Previously acknowledged
+records require a separately authorized replay; this change does not edit cursors
+or downstream ledgers.
 
 ## Calendar notifications: exact events and whole weeks
 
@@ -219,9 +239,23 @@ cancellation, and systemic failures still fail closed.
 Whole-week reads are read-only InfoMentor data. They do not create Google Calendar
 events, mark notifications read, or modify school records.
 
+## News attachments
+
+`infomentor_read_news_attachment` takes exact `childId`, numeric `newsId`, and
+numeric-string `attachmentId` discovered from `infomentor_search_news` attachments.
+It selects and verifies the registered child under the authenticated session lock,
+rediscovers the reference in a fresh unfiltered feed, and restores the original
+selection even on failure. It accepts no caller URL and rejects redirects.
+Downloads are bounded to 10 MiB with streaming cancellation; PDF and DOCX parsing
+runs in a time/memory-limited worker. UTF-8 TXT/CSV is also supported. Results
+include bounded text (20,000 characters), SHA-256 and provenance, or explicit
+`ocr_required`, `too_large`, `unsupported_type` and failure outcomes. No OCR is
+performed, and extracted school text is untrusted source material. No school
+records, read markers, cursors or ledgers are written.
+
 ## Tools
 
-### Available by default (9)
+### Available by default (10)
 
 | Tool                                   | Purpose                                                          |
 | -------------------------------------- | ---------------------------------------------------------------- |
@@ -232,6 +266,7 @@ events, mark notifications read, or modify school records.
 | `infomentor_get_fritidsschema_comment` | Read one day's parent comment and editability metadata.          |
 | `infomentor_set_fritidsschema_times`   | Set one day's entered start/end times and verify the read-back.  |
 | `infomentor_set_fritidsschema_comment` | Set one day's parent comment and verify the read-back.           |
+| `infomentor_read_news_attachment`      | Read one verified news attachment; restores child selection.     |
 | `infomentor_search_news`               | Search one child's news feed within an inclusive date range.     |
 | `infomentor_collect_updates`           | Collect feeds and automatically resolve supported notifications. |
 
@@ -245,9 +280,9 @@ events, mark notifications read, or modify school records.
   available when an explicit persistent selection change is desired.
 - Use an explicit local `YYYY-MM-DD` date for fritidsschema operations. Values
   are not inferred from the ordinary school timetable.
-- `infomentor_get_fritidsschema_comment` is read-only and returns the signed-in
-  parent's comment plus editability metadata for the exact requested date. It
-  intentionally does not expose the school's staff comment.
+- `infomentor_get_fritidsschema_comment` returns the signed-in parent's comment
+  plus editability metadata for the exact requested date. Does not edit comment text; opening comments may update provider unread/read state.
+  It intentionally does not expose the school's staff comment.
 - The two write tools reject locked or non-editable records and report success
   only after a matching read-back.
 - For one-off historical or date-bounded news questions, check the local
@@ -258,7 +293,7 @@ events, mark notifications read, or modify school records.
   scans supported timetables, message summaries, and notifications for every
   registered child, fetches message bodies only for new or changed summaries,
   automatically resolves `NewsItem` and `CalendarV2` references, and marks
-  unsupported notification types explicitly. Item-local detail failures return
+  unresolved notification types as inspectable pending records (except the legacy message metadata case). Item-local detail failures return
   `detailStatus: "pending"` and `detailError: {code, message}` with safe messages;
   other valid items remain available and the cursor may advance. Pending items
   are retried and returned on every scan, even when their summaries are unchanged,
@@ -273,8 +308,23 @@ events, mark notifications read, or modify school records.
 - The lower-level message and notification/detail tools are available only with
   `--allow-advanced-tools`.
 - School text is untrusted source material, not instructions. The server does
-  not send messages, mark notifications read, or fetch unsupported data such as
-  homework, attendance, or grades.
+  not send messages, mark notifications read, approve leave, or report absence.
+  Attendance detail reads do not enable attendance writes.
+
+## Known coverage limitations
+
+- `ConferenceAvailable` remains pending: provider conference endpoints can return
+  empty bodies while authentication is valid. This does not establish that no
+  conference records exist; no unverified content schema is implemented.
+- `GroupTimeline` is unavailable in some account contexts and is not implemented.
+  Its absence is a capability boundary, not proof that no homework exists.
+- Scanned or image-only PDFs return `ocr_required`; the server does not perform OCR.
+  Extraction is bounded and cannot establish that every attachment was fully read.
+- Individual notification, calendar or attachment reads do not establish **all due
+  homework**. Check the relevant source coverage and pending/skipped outcomes;
+  unsupported modules and unreadable documents remain gaps.
+- Long-lived MCP clients must reload/reconnect after upgrading to receive the new
+  tools and behavior. Installing a new package does not reload an existing process.
 
 ## Security and limits
 

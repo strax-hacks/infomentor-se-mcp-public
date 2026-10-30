@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.3.0
+
+- Add default `infomentor_read_news_attachment`: exact-child fresh-feed
+  rediscovery, fixed-origin authenticated nonredirecting bounded downloads,
+  bounded PDF/DOCX worker extraction and UTF-8 text, hashes/provenance, and
+  original-child restoration. No arbitrary URLs, school writes or ledger changes.
+- Attachment dependencies require Node.js >=20.16.0; document third-party licenses.
+- Tool surface: 10 default, 17 advanced, 14 setup, 21 combined.
+- Empty bodies from explicitly audited JSON-required reads check authentication
+  before the existing single same-account renewal/replay. Authenticated empty
+  responses and malformed JSON remain format errors; writes, conference reads and
+  empty-valid endpoints such as GetAllTasks are not reclassified.
+- Resolve exact `AbsenceRecorded` and `LeaveRequestUpdated` references automatically
+  in collection, with verified child context and original-selection restoration.
+  Add opt-in read-only `infomentor_get_attendance_detail` and public attendance
+  schemas/types. Attendance uses bounded JSON POST list reads and exact record IDs;
+  missing or malformed records remain pending.
+- Resolve `CalendarV2UpcomingEvent` in collection and exact/week reads through shared
+  calendar metadata and route validation; reject ambiguous event IDs.
+- Retain conference and unknown references as inspectable pending details rather
+  than silently acknowledging them. Preserve legacy message-only metadata status.
+- Normalize nullish timetable presentation notes while retaining essential-field
+  validation and skipped-row reporting.
+- Clarify that opening parent comments may update provider unread/read state even
+  though the comment text is not edited.
+- Document limits: `ConferenceAvailable` can return empty bodies with valid
+  authentication and remains pending; `GroupTimeline` is unavailable in some
+  account contexts and is not implemented; scanned PDFs require external OCR;
+  notification reads do not establish all due homework. Persistent MCP clients
+  must reload to receive the new tool surface.
+
 ## 1.2.0
 
 - Item-local notification detail failures return `detailStatus: "pending"` with

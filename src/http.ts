@@ -121,6 +121,50 @@ export class InfoMentorHttp {
     );
   }
 
+  async downloadNewsAttachment(
+    path: string,
+    maxBytes: number,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    if (
+      !/^Resources\/Resource\/Download\/[0-9]{1,128}\?api=IM2&ModuleType=NewsItem&ConnectionId=[1-9][0-9]*$/.test(
+        path,
+      )
+    )
+      throw new InfoMentorError("INVALID_CONFIGURATION", "Invalid attachment reference.");
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 10 * 1024 * 1024)
+      throw new InfoMentorError("INVALID_CONFIGURATION", "Invalid attachment size bound.");
+    if (Date.now() < this.cooldownUntil)
+      throw new InfoMentorError(
+        "RATE_LIMITED",
+        "InfoMentor requested a pause.",
+        this.cooldownUntil - Date.now(),
+      );
+    const url = new URL(path, "https://hub.infomentor.se/");
+    const requestSignal = AbortSignal.any([
+      signal ?? new AbortController().signal,
+      AbortSignal.timeout(30_000),
+    ]);
+    const headers = new Headers({
+      Accept: "application/octet-stream",
+      Referer: "https://hub.infomentor.se/",
+    });
+    const cookies = this.jar.getCookieStringSync(url.href);
+    if (cookies) headers.set("Cookie", cookies);
+    const response = await this.fetch(url, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: requestSignal,
+    });
+    if (!response.ok || response.redirected || (response.url && response.url !== url.href)) {
+      await response.body?.cancel();
+      throw new InfoMentorError("UNEXPECTED_PAGE", "Attachment download was denied.");
+    }
+    // The consumer enforces maxBytes while streaming; fetch's signal cancels stalled reads too.
+    return response;
+  }
+
   async requestJson(
     value: string,
     payload: unknown,
@@ -314,7 +358,7 @@ export class InfoMentorHttp {
     schema: z.ZodType<T>,
     signal?: AbortSignal,
   ): Promise<T> {
-    return this.requestAppData(path, fields, schema, signal);
+    return this.requestAppData(path, fields, schema, signal, true);
   }
 
   /** Read an authenticated JSON endpoint whose contract uses a JSON request body. */
@@ -327,6 +371,7 @@ export class InfoMentorHttp {
     const page = await this.requestJson(new URL(path, PARENT_URL).href, payload, signal);
 
     requireSchoolPage(page);
+    await this.verifyEmptyRead(path, page, signal);
 
     try {
       return schema.parse(JSON.parse(page.text));
@@ -369,11 +414,31 @@ export class InfoMentorHttp {
     }
   }
 
+  /** Only audited JSON-required reads participate; never writes or empty-valid endpoints. */
+  private async verifyEmptyRead(path: string, page: HttpPage, signal?: AbortSignal): Promise<void> {
+    const jsonRequiredReads = new Set([
+      "/notificationapp/notificationapp/appdata",
+      "/message/message/getmessages",
+      "/message/message/getmessage",
+      "/timetable/timetable/appdata",
+      "/communication/news/getnewslist",
+      "/calendarv2/calendarv2/getentries",
+      "/attendance/attendance/getattendancelist",
+      "/attendance/attendance/getleaverequestlist",
+    ]);
+    if (
+      page.text.trim() === "" &&
+      jsonRequiredReads.has(new URL(path, PARENT_URL).pathname.toLowerCase())
+    )
+      await this.requireAuthentication(signal);
+  }
+
   private async requestAppData<T>(
     path: string,
     fields: Record<string, string>,
     schema: z.ZodType<T>,
     signal?: AbortSignal,
+    read = false,
   ): Promise<T> {
     const page = await this.request(
       new URL(path, PARENT_URL).href,
@@ -382,6 +447,7 @@ export class InfoMentorHttp {
     );
 
     requireSchoolPage(page);
+    if (read) await this.verifyEmptyRead(path, page, signal);
 
     try {
       return schema.parse(JSON.parse(page.text));

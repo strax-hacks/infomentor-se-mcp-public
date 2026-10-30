@@ -34,7 +34,7 @@ const notification = {
   dateSent: "2025-01-02T10:00:00",
   appType: "CalendarV2",
   state: "New",
-  type: "CalendarV2EventCreated",
+  type: "CalendarV2UpcomingEvent",
   url: "/#/calendarv2/whole_week?selectedYear=2025&selectedWeek=2&eventId=7654321",
   pupilIM2Id: 9003001,
   pupilSourceId: "synthetic-school|child-1",

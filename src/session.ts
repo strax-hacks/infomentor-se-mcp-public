@@ -154,7 +154,23 @@ export const timetableEntrySchema = z.object({
   title: z.string(),
   startTime: z.string(),
   endTime: z.string(),
-  notes: z.object({ roomInfo: z.string(), timetableNotes: z.string(), tutors: z.string() }),
+  notes: z.object({
+    roomInfo: z
+      .string()
+      .nullish()
+      .transform((value) => value ?? "")
+      .pipe(z.string()),
+    timetableNotes: z
+      .string()
+      .nullish()
+      .transform((value) => value ?? "")
+      .pipe(z.string()),
+    tutors: z
+      .string()
+      .nullish()
+      .transform((value) => value ?? "")
+      .pipe(z.string()),
+  }),
   allDay: z.boolean(),
   establishmentName: z.string().nullable(),
 });

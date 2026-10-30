@@ -223,11 +223,28 @@ export function calendarWeekRangeFromNotification(url: string): {
   return { startDate: dateParts(start), endDate: dateParts(end) };
 }
 
+/** Require both calendar metadata and a local provider calendar route. */
+export function isCalendarNotification(notification: {
+  type: string;
+  appType: string;
+  url: string;
+}): boolean {
+  return (
+    (["CalendarV2", "CalendarV2EventCreated", "CalendarV2UpcomingEvent"].includes(
+      notification.type,
+    ) ||
+      (notification.appType === "CalendarV2" && notification.type.startsWith("CalendarV2"))) &&
+    /^\/?#\/calendarv2\/[^?#]+\?/i.test(notification.url)
+  );
+}
+
 /** Extract the calendar event ID embedded in a CalendarV2 hash route. */
 export function calendarEventIdFromNotificationUrl(url: string): number | undefined {
-  const match = /(?:^|[?&#])eventId=(\d+)(?:[&#]|$)/i.exec(url);
-  if (!match?.[1]) return undefined;
-  const id = Number(match[1]);
+  if (!/^\/?#\/calendarv2\/[^?#]+\?/i.test(url)) return undefined;
+  const params = new URLSearchParams(url.slice(url.indexOf("?") + 1));
+  const values = params.getAll("eventId");
+  if (values.length !== 1 || !/^\d+$/.test(values[0]!)) return undefined;
+  const id = Number(values[0]);
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 }
 

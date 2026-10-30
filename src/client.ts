@@ -1,4 +1,19 @@
 import { rm } from "node:fs/promises";
+import {
+  attachmentRequestSchema,
+  readNewsAttachment,
+  type AttachmentRequest,
+  type AttachmentResult,
+} from "./attachments.js";
+import {
+  attendanceDetailRequestSchema,
+  attendanceDetailSchema,
+  attendanceReference,
+  attendancePageSchema,
+  leaveRequestListSchema,
+  type AttendanceDetailRequest,
+  type AttendanceDetail,
+} from "./attendance.js";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import {
@@ -39,6 +54,7 @@ import {
 } from "./fritidsschema.js";
 import {
   buildCalendarEvent,
+  isCalendarNotification,
   calendarEntriesResponseSchema,
   calendarEventIdFromNotificationUrl,
   calendarEventRequestSchema,
@@ -702,6 +718,8 @@ export class InfoMentorClient {
           notificationFeeds.set(selectedChildId, feed);
           return feed;
         },
+        resolveAttendanceDetail: (notificationId, nextSignal, notification) =>
+          this.resolveAttendanceDetail(http, notificationId, nextSignal, notification),
         resolveNewsItem: (notificationId, nextSignal, notification) =>
           this.resolveNewsItem(http, notificationId, nextSignal, notification, resolverCaches),
         resolveCalendarEvent: (notificationId, nextSignal, notification) =>
@@ -850,6 +868,57 @@ export class InfoMentorClient {
         ),
         retrievedAt: new Date().toISOString(),
       };
+    }, signal);
+  }
+
+  readNewsAttachment(request: AttachmentRequest, signal?: AbortSignal): Promise<AttachmentResult> {
+    const input = attachmentRequestSchema.parse(request);
+    return this.read(async (http, activeSignal) => {
+      const original = await http.readParent(activeSignal);
+      const originalChild = original.account.pupils.find((pupil) => pupil.selected)?.id;
+      if (!originalChild)
+        throw new InfoMentorError("UNEXPECTED_PAGE", "Selected child is missing.");
+      if (!original.account.pupils.some((pupil) => pupil.id === input.childId))
+        throw new InfoMentorError("NOT_FOUND", "Requested child is not registered.");
+      try {
+        return await readNewsAttachment(
+          input,
+          {
+            rediscover: async (childId) => {
+              const parent = await http.readParent(activeSignal, childId);
+              const selected = parent.account.pupils.find((pupil) => pupil.selected)?.id;
+              if (
+                selected !== childId ||
+                parent.account.currentUser.id !== original.account.currentUser.id
+              )
+                throw new InfoMentorError("INVALID_SESSION", "Attachment child context mismatch.");
+              const feed = await http.readJsonAppData(
+                "Communication/News/GetNewsList",
+                { pageSize: -1, sortBy: "lastPublishDate___SORT_DESC" },
+                newsListResponseSchema,
+                activeSignal,
+              );
+              if (feed.skipped)
+                throw new InfoMentorError("UNEXPECTED_PAGE", "Attachment feed was incomplete.");
+              const after = await http.readParent(activeSignal);
+              if (
+                after.account.currentUser.id !== original.account.currentUser.id ||
+                after.account.pupils.find((pupil) => pupil.selected)?.id !== childId
+              )
+                throw new InfoMentorError(
+                  "INVALID_SESSION",
+                  "Attachment child context changed during feed read.",
+                );
+              return { childId: selected, items: feed.items };
+            },
+            download: (path, maxBytes) => http.downloadNewsAttachment(path, maxBytes, activeSignal),
+          },
+          activeSignal,
+        );
+      } finally {
+        // Cleanup must still run after caller cancellation, under the same session lock.
+        await http.readParent(AbortSignal.timeout(30_000), originalChild);
+      }
     }, signal);
   }
 
@@ -1004,11 +1073,7 @@ export class InfoMentorClient {
         "The requested InfoMentor notification is not available in the current feed.",
       );
 
-    if (
-      (wholeWeek && !["CalendarV2", "CalendarV2EventCreated"].includes(notification.type)) ||
-      (notification.appType !== "CalendarV2" &&
-        !notification.type.toLowerCase().startsWith("calendarv2"))
-    )
+    if (!isCalendarNotification(notification))
       throw new InfoMentorError(
         "INVALID_CONFIGURATION",
         "The requested InfoMentor notification is not a CalendarV2 event.",
@@ -1192,6 +1257,98 @@ export class InfoMentorClient {
       return buildNewsItem(notification, row, feed.skipped);
     } finally {
       if (switchedChild) await this.readNotificationParent(http, signal, originalChildId);
+    }
+  }
+
+  getAttendanceDetail(
+    request: AttendanceDetailRequest,
+    signal?: AbortSignal,
+  ): Promise<AttendanceDetail> {
+    const { notificationId } = attendanceDetailRequestSchema.parse(request);
+    return this.read(
+      (http, activeSignal) => this.resolveAttendanceDetail(http, notificationId, activeSignal),
+      signal,
+    );
+  }
+
+  private async resolveAttendanceDetail(
+    http: InfoMentorHttp,
+    notificationId: number,
+    signal: AbortSignal,
+    supplied?: Notification,
+  ): Promise<AttendanceDetail> {
+    const notification =
+      supplied ??
+      (
+        await http.readAppData(
+          "NotificationApp/NotificationApp/appData",
+          {},
+          notificationsResponseSchema,
+          signal,
+        )
+      ).notifications.find((item) => item.id === notificationId);
+    if (!notification)
+      throw new InfoMentorError(
+        "NOT_FOUND",
+        "The requested notification is not in the current feed.",
+      );
+    const reference = attendanceReference(notification);
+    const originalChildId = this.currentSelectedChildId(http);
+    const targetChildId = childIdFromPupilSourceId(notification.pupilSourceId);
+    if (!targetChildId)
+      throw new InfoMentorError(
+        "UNEXPECTED_PAGE",
+        "The notification has no supported child context.",
+      );
+    const switched = originalChildId !== targetChildId;
+    try {
+      if (switched) await this.readNotificationParent(http, signal, targetChildId);
+      let record;
+      if (reference.kind === "leave_request") {
+        const rows = await http.readJsonAppData(
+          "Attendance/Attendance/GetLeaveRequestList",
+          {},
+          leaveRequestListSchema,
+          signal,
+        );
+        record = rows.find((row) => row.id === reference.id);
+      } else {
+        // Bound the read; never resolve a different record or claim an exhausted partial list.
+        for (let page = 1; page <= 20; page++) {
+          const feed = await http.readJsonAppData(
+            "Attendance/Attendance/GetAttendanceList",
+            { page, pageSize: 100 },
+            attendancePageSchema,
+            signal,
+          );
+          record = feed.items.find((row) => row.id === reference.id);
+          if (record || !feed.more) break;
+        }
+      }
+      const accountId = http.parent?.account.currentUser.id;
+      const confirmed = await http.readParent(signal);
+      if (
+        confirmed.account.currentUser.id !== accountId ||
+        this.currentSelectedChildId(http) !== targetChildId
+      )
+        throw new InfoMentorError(
+          "INVALID_SESSION",
+          "InfoMentor attendance account or child context changed during the read.",
+        );
+      if (!record)
+        throw new InfoMentorError(
+          "NOT_FOUND",
+          "The exact attendance record was not returned by InfoMentor.",
+        );
+      return attendanceDetailSchema.parse({
+        kind: reference.kind,
+        record,
+        notification,
+        childId: targetChildId,
+        retrievedAt: new Date().toISOString(),
+      });
+    } finally {
+      if (switched) await this.readNotificationParent(http, signal, originalChildId);
     }
   }
 

@@ -1,3 +1,21 @@
+export {
+  attendanceDetailRequestSchema,
+  attendanceDetailSchema,
+  absenceRecordSchema,
+  leaveRequestRecordSchema,
+  attendancePageSchema,
+  leaveRequestListSchema,
+} from "./attendance.js";
+export type { AttendanceDetailRequest, AttendanceDetail } from "./attendance.js";
+
+export {
+  attachmentRequestSchema,
+  attachmentResultSchema,
+  ATTACHMENT_LIMITS,
+  attachmentIdFromReference,
+} from "./attachments.js";
+export type { AttachmentRequest, AttachmentResult } from "./attachments.js";
+
 export { createServer } from "./server.js";
 
 export type { ServerOptions } from "./server.js";

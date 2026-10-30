@@ -18,13 +18,25 @@ commit `133a0a4ffd09ff0a761048222b58cbffb5e20fd5`.
   and is installed from the lockfile rather than vendored here. Project-specific
   tool-result and HTTP-body handling lives in this repository's own source.
 - Bun 1.4.2 remains the source-development and package-management prerequisite.
-  The npm distribution runs on Node.js 20+ and does not bundle Bun, distribute its
+  The npm distribution runs on Node.js 20.16+ and does not bundle Bun, distribute its
   binary, or compile a single-file executable.
 
 The root [`LICENSE`](LICENSE) is MIT, matching the upstream Swedish package and
 session-store license. Third-party npm dependencies retain their own licenses;
 this project does not relicense them. The manifest supports an npm distribution,
 but publication is a separate maintainer-controlled release step.
+
+## Attachment parsing dependencies
+
+- `pdfjs-dist` 5.4.624 (Mozilla PDF.js contributors), Apache-2.0, performs PDF
+  text extraction in a bounded worker. Its npm distribution retains upstream
+  LICENSE/NOTICE files and bundled third-party notices.
+- `yauzl` (yauzl contributors), MIT, provides lazy ZIP reads for DOCX XML
+  extraction; `htmlparser2` (htmlparser2 contributors), MIT, parses XML/text.
+- `fflate`, MIT, is used only for synthetic test fixtures, not runtime extraction.
+
+Dependencies are installed from npm, not vendored or relicensed. Their bundled
+licenses and notices remain authoritative and must accompany redistribution.
 
 ## InfoMentor name and marks
 

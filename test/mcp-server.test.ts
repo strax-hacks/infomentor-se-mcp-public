@@ -7,13 +7,19 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod";
 
-test("public barrel exports calendar event and week contracts", async () => {
+test("public barrel exports calendar and attendance contracts", async () => {
   const api = await import("../src/index.js");
   for (const name of [
+    "attachmentRequestSchema",
+    "attachmentResultSchema",
     "calendarEventRequestSchema",
     "calendarEventSchema",
     "calendarWeekRequestSchema",
     "calendarWeekSchema",
+    "attendanceDetailRequestSchema",
+    "attendanceDetailSchema",
+    "absenceRecordSchema",
+    "leaveRequestRecordSchema",
   ]) {
     assert.ok(name in api, `Missing public export: ${name}`);
   }
@@ -51,6 +57,7 @@ test("the source MCP server speaks stdio, registers tools, and fails closed with
       "infomentor_get_fritidsschema",
       "infomentor_get_fritidsschema_comment",
       "infomentor_get_overview",
+      "infomentor_read_news_attachment",
       "infomentor_search_news",
       "infomentor_select_child",
       "infomentor_session_status",
@@ -58,6 +65,14 @@ test("the source MCP server speaks stdio, registers tools, and fails closed with
       "infomentor_set_fritidsschema_times",
     ]);
     assert.ok(tools.every((tool) => tool.outputSchema));
+    const commentRead = tools.find((tool) => tool.name === "infomentor_get_fritidsschema_comment");
+    assert.equal(commentRead?.annotations?.readOnlyHint, false);
+    assert.equal(commentRead?.annotations?.destructiveHint, false);
+    assert.ok(
+      commentRead?.description?.includes(
+        "Does not edit comment text; opening comments may update provider unread/read state.",
+      ),
+    );
     const collector = tools.find((tool) => tool.name === "infomentor_collect_updates");
     const outputSchema = JSON.stringify(collector?.outputSchema);
     assert.match(outputSchema, /"pending"/);
@@ -116,6 +131,7 @@ test("advanced notification and message tools are opt-in", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).toSorted(), [
       "infomentor_collect_updates",
+      "infomentor_get_attendance_detail",
       "infomentor_get_calendar_event",
       "infomentor_get_calendar_week",
       "infomentor_get_fritidsschema",
@@ -125,6 +141,7 @@ test("advanced notification and message tools are opt-in", async () => {
       "infomentor_get_news_item",
       "infomentor_get_notifications",
       "infomentor_get_overview",
+      "infomentor_read_news_attachment",
       "infomentor_search_news",
       "infomentor_select_child",
       "infomentor_session_status",
@@ -132,6 +149,16 @@ test("advanced notification and message tools are opt-in", async () => {
       "infomentor_set_fritidsschema_times",
     ]);
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    const attendance = byName.get("infomentor_get_attendance_detail");
+    assert.equal(attendance?.annotations?.readOnlyHint, true);
+    assert.ok(attendance?.outputSchema);
+    assert.match(JSON.stringify(attendance?.inputSchema), /notificationId/);
+    assert.match(JSON.stringify(attendance?.outputSchema), /leave_request/);
+    const denied = await client.callTool({
+      name: "infomentor_get_attendance_detail",
+      arguments: { notificationId: 11 },
+    });
+    assert.equal(denied.isError, true);
     assert.match(
       byName.get("infomentor_get_messages")?.description ?? "",
       /Pass childId to select and verify/,
@@ -180,7 +207,7 @@ test("setup tools remain independently opt-in", async () => {
     await client.connect(transport);
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name);
-    assert.equal(names.length, 13);
+    assert.equal(names.length, 14);
     assert.ok(names.includes("infomentor_login"));
     assert.ok(names.includes("infomentor_logout"));
     assert.ok(!names.includes("infomentor_get_notifications"));
