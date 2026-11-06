@@ -17,7 +17,7 @@ import {
   type CalendarEvent,
   type CalendarWeek,
 } from "./calendar.js";
-import { newsItemSchema, type NewsItem } from "./news.js";
+import { childIdFromPupilSourceId, newsItemSchema, type NewsItem } from "./news.js";
 import {
   InfoMentorError,
   PARENT_URL,
@@ -506,6 +506,17 @@ async function resolveCollectedNotification(
       const detail = calendarWeekSchema.parse(
         await source.resolveCalendarWeek(item.id, signal, item),
       );
+      if (
+        detail.childId !== (childIdFromPupilSourceId(item.pupilSourceId) ?? item.pupilSourceId) ||
+        detail.notification.id !== item.id ||
+        detail.notification.pupilSourceId !== item.pupilSourceId ||
+        detail.notification.type !== item.type ||
+        detail.events.some((event) => event.childId !== detail.childId)
+      )
+        throw new InfoMentorError(
+          "UNEXPECTED_PAGE",
+          "InfoMentor returned calendar week details with a conflicting child or notification identity.",
+        );
       return collectedNotificationSchema.parse({
         ...item,
         detailStatus: detail.skipped > 0 ? "pending" : "resolved",
@@ -711,6 +722,17 @@ export async function collectUpdates(
       skippedByFeed.notifications += notificationFeed.skipped;
 
       for (const item of notificationFeed.notifications) {
+        // The notification feed is account-wide, not selected-child scoped.
+        // Resolve and fingerprint each reference only in its declared pupil's
+        // scan; presentation state can differ in another child's copy.
+        const notificationChildId =
+          childIdFromPupilSourceId(item.pupilSourceId) ?? item.pupilSourceId;
+        if (!initial.account.pupils.some((pupil) => pupil.id === notificationChildId))
+          throw new InfoMentorError(
+            "UNEXPECTED_PAGE",
+            "InfoMentor returned a notification with an unknown child. No cursor was advanced.",
+          );
+        if (notificationChildId !== child.id) continue;
         const sourceId = JSON.stringify([item.pupilSourceId, item.id]);
         const { currentlySelectedPupil: _currentlySelectedPupil, ...summary } = item;
         const summaryHash = hash(JSON.stringify(summary));

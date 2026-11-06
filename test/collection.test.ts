@@ -290,6 +290,17 @@ test("collector resolves whole-week links to complete typed calendar-week detail
     const { source, state } = sourceFor(join(directory, "session.json"));
     state.notificationKind = "CalendarV2EventCreated";
     state.notificationUrl = "/#/calendarv2/whole_week?selectedYear=2026&selectedWeek=37";
+    // The account-wide feed repeats this child's notification while another
+    // child is selected, and its presentation state can differ between reads.
+    const getNotifications = source.getNotifications;
+    source.getNotifications = async (signal) => {
+      const feed = await getNotifications(signal);
+      for (const item of feed.notifications) {
+        item.pupilSourceId = "1|first|SYNTHETIC";
+        item.state = state.selected === "first" ? "New" : "Cleared";
+      }
+      return feed;
+    };
     const event = await source.resolveCalendarEvent(1);
     let reads = 0;
     source.resolveCalendarWeek = async (_id, _signal, notification) => {
@@ -310,10 +321,61 @@ test("collector resolves whole-week links to complete typed calendar-week detail
     assert.ok(notice);
     assert.equal(notice.data.detailStatus, "resolved");
     assert.equal(notice.data.detail?.kind, "calendar_week");
+    const notices = result.updates.filter((item) => item.kind === "notification");
+    assert.equal(notices.length, 1);
+    assert.deepEqual(notice.childIds, ["first"]);
     assert.equal(reads, 1);
+    assert.equal(state.selected, "first");
     const next = await collectUpdates({ cursor: result.cursor }, source);
     assert.equal(reads, 1);
     assert.deepEqual(next.updates, []);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("foreign calendar-week details stay pending and retry without accepting their identity", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "infomentor-week-identity-"));
+  try {
+    const { source, state } = sourceFor(join(directory, "session.json"));
+    state.notificationKind = "CalendarV2EventCreated";
+    state.notificationUrl = "/#/calendarv2/whole_week?selectedYear=2026&selectedWeek=37";
+    let foreign = true;
+    let reads = 0;
+    source.resolveCalendarWeek = async (_id, _signal, notification) => {
+      reads++;
+      return {
+        kind: "calendar_week",
+        notification: notification!,
+        childId: foreign ? "second" : "first",
+        startDate: "2026-09-07",
+        endDate: "2026-09-13",
+        events: [],
+        skipped: 0,
+        retrievedAt: "2026-09-11T08:00:00.000Z",
+      };
+    };
+    const baseline = await collectUpdates({}, source);
+    const notice = baseline.updates.find((item) => item.kind === "notification");
+    assert.ok(notice);
+    assert.deepEqual(notice.childIds, ["first"]);
+    assert.equal(notice.data.detailStatus, "pending");
+    assert.equal(notice.data.detail, undefined);
+    const retry = await collectUpdates({ cursor: baseline.cursor }, source);
+    assert.equal(reads, 2);
+    assert.equal(retry.cursor, baseline.cursor);
+    foreign = false;
+    const recovered = await collectUpdates({ cursor: retry.cursor }, source);
+    assert.equal(reads, 3);
+    assert.ok(
+      recovered.updates.some(
+        (item) => item.kind === "notification" && item.data.detailStatus === "resolved",
+      ),
+    );
+    const next = await collectUpdates({ cursor: recovered.cursor }, source);
+    assert.deepEqual(next.updates, []);
+    assert.equal(reads, 3);
+    assert.equal(state.selected, "first");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -608,7 +670,7 @@ test("collection snapshots replay deltas, preserve context, and fail without adv
         assert.deepEqual(timetable.childIds, ["first", "second"]);
         const notification = existing.updates.find((item) => item.kind === "notification");
         assert.ok(notification);
-        assert.deepEqual(notification.childIds, ["first", "second"]);
+        assert.deepEqual(notification.childIds, ["first"]);
         assert.equal(notification.data.state, "Cleared");
         assert.ok(!("currentlySelectedPupil" in notification.data));
 
@@ -619,7 +681,7 @@ test("collection snapshots replay deltas, preserve context, and fail without adv
         assert.ok(duplicate);
         assert.equal(duplicate.kind, "notification");
         assert.equal(duplicate.sourceId, '["second",1]');
-        assert.deepEqual(duplicate.childIds, ["first", "second"]);
+        assert.deepEqual(duplicate.childIds, ["second"]);
         state.duplicateNoticeId = false;
 
         state.body = "Changed body with a changed summary";

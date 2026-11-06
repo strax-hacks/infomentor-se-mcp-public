@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1
+
+- Attribute account-wide notification feed entries only to their declared pupil,
+  not whichever child is selected when the feed is read. Repeated cross-child
+  copies cannot create foreign-child calendar-week updates; conflicting week
+  detail identities remain pending without accepting the foreign payload.
+
 ## 1.3.0
 
 - Add default `infomentor_read_news_attachment`: exact-child fresh-feed
