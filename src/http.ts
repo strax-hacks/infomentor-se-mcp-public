@@ -157,6 +157,10 @@ export class InfoMentorHttp {
       redirect: "manual",
       signal: requestSignal,
     });
+    // Downloads may rotate the authenticated session, just like ordinary requests.
+    // Keep the jar current before the caller restores its original child selection.
+    for (const cookie of response.headers.getSetCookie())
+      this.jar.setCookieSync(cookie, url.href, { ignoreError: true });
     if (!response.ok || response.redirected || (response.url && response.url !== url.href)) {
       await response.body?.cancel();
       throw new InfoMentorError("UNEXPECTED_PAGE", "Attachment download was denied.");

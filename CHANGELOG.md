@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.2
+
+- Preserve session-cookie updates from authenticated attachment downloads before
+  restoring the original child selection. Add a synthetic rotated-cookie
+  regression covering the download-to-restoration boundary.
+
 ## 1.3.1
 
 - Attribute account-wide notification feed entries only to their declared pupil,
