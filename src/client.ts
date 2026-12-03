@@ -54,6 +54,7 @@ import {
 } from "./fritidsschema.js";
 import {
   buildCalendarEvent,
+  buildCalendarWeekEntry,
   isCalendarNotification,
   calendarEntriesResponseSchema,
   calendarEventIdFromNotificationUrl,
@@ -65,8 +66,13 @@ import {
   calendarWeekRequestSchema,
   calendarWeekSchema,
   calendarWeekRangeFromNotification,
+  calendarWeekRangeFromDate,
+  calendarWeekReadRequestSchema,
+  calendarWeekReadSchema,
   type CalendarWeek,
   type CalendarWeekRequest,
+  type CalendarWeekRead,
+  type CalendarWeekReadRequest,
 } from "./calendar.js";
 import {
   buildNewsContent,
@@ -960,6 +966,80 @@ export class InfoMentorClient {
         });
       } finally {
         if (switchedChild) await http.readParent(activeSignal, originalChildId);
+      }
+    }, signal);
+  }
+
+  /** Fresh full-week snapshot, independent of notifications and incremental cursors. */
+  readCalendarWeek(
+    request: CalendarWeekReadRequest,
+    signal?: AbortSignal,
+  ): Promise<CalendarWeekRead> {
+    const input = calendarWeekReadRequestSchema.parse(request);
+    const range = calendarWeekRangeFromDate(input.date);
+    return this.read(async (http, activeSignal) => {
+      const originalParent = http.parent;
+      const originalChildId = this.currentSelectedChildId(http);
+      if (!originalParent)
+        throw new InfoMentorError("INVALID_SESSION", "The calendar account is not verified.");
+      if (!originalParent.account.pupils.some((pupil) => pupil.id === input.childId))
+        throw new InfoMentorError(
+          "INVALID_CONFIGURATION",
+          "This child is not registered in the account. Use a child ID from infomentor_get_overview.",
+        );
+
+      const roster = (parent: NonNullable<typeof originalParent>) =>
+        JSON.stringify(parent.account.pupils.map((pupil) => pupil.id).sort());
+      const confirmIdentity = (parent: NonNullable<typeof originalParent>) => {
+        if (
+          parent.account.currentUser.id !== originalParent.account.currentUser.id ||
+          roster(parent) !== roster(originalParent)
+        )
+          throw new InfoMentorError(
+            "INVALID_SESSION",
+            "InfoMentor calendar account or registered children changed during the read.",
+          );
+      };
+      const confirmContext = (parent: NonNullable<typeof originalParent>, childId: string) => {
+        confirmIdentity(parent);
+        const selected = parent.account.pupils.filter((pupil) => pupil.selected);
+        if (selected.length !== 1 || selected[0]?.id !== childId)
+          throw new InfoMentorError(
+            "INVALID_SESSION",
+            "InfoMentor calendar child context changed during the read.",
+          );
+      };
+
+      try {
+        confirmContext(await http.readParent(activeSignal, input.childId), input.childId);
+        const feed = await http.readJsonAppData(
+          "calendarv2/calendarv2/getentries",
+          range,
+          calendarEntriesResponseSchema,
+          activeSignal,
+        );
+        // Check without selecting; reselecting here would conceal context drift.
+        confirmContext(await http.readParent(activeSignal), input.childId);
+        return calendarWeekReadSchema.parse({
+          kind: "calendar_week",
+          childId: input.childId,
+          ...range,
+          events: feed.items.map((row) => buildCalendarWeekEntry(row, input.childId, feed.skipped)),
+          skipped: feed.skipped,
+          retrievedAt: new Date().toISOString(),
+        });
+      } finally {
+        // Restore even after a partial selection failure or caller cancellation,
+        // under the same session lock, but never switch within another account.
+        const cleanupSignal = AbortSignal.timeout(30_000);
+        const current = await http.readParent(cleanupSignal);
+        confirmIdentity(current);
+        const selected = current.account.pupils.filter((pupil) => pupil.selected);
+        const restored =
+          selected.length === 1 && selected[0]?.id === originalChildId
+            ? current
+            : await http.readParent(cleanupSignal, originalChildId);
+        confirmContext(restored, originalChildId);
       }
     }, signal);
   }

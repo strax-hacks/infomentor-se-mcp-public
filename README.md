@@ -2,6 +2,10 @@
 
 Current release: `1.3.2`. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
+The source checkout includes an **unreleased** direct calendar-week reader.
+Published `1.3.2` supports notification-based weeks only; the new default tool
+described below requires the updated source until the next package release.
+
 A local MCP server for Swedish InfoMentor parent accounts. It uses InfoMentor's
 HTTPS endpoints directly; it does not use Playwright, browser automation, or a
 remote credential relay.
@@ -30,6 +34,7 @@ npm Trusted Publisher setup are documented in [RELEASING.md](RELEASING.md).
 - Optional lower-level message and notification/detail reads
 - Notifications with full `NewsItem` and `CalendarV2` content
 - Targeted child/date-bounded news search for historical questions
+- Fresh child/date-based calendar-week snapshots for weekly homework digests
 - High-level all-child scheduled collection with automatic notification resolution and a durable cursor
 
 School-record writes are deliberately narrow: the two fritidsschema write tools
@@ -47,7 +52,7 @@ of this package and must be handled by a separate authorized workflow.
 
 The published package is a local, host-neutral MCP stdio server. An MCP host
 starts it as a child process; it keeps credentials and session state on the
-user's machine and calls InfoMentor directly over HTTPS. It exposes ten
+user's machine and calls InfoMentor directly over HTTPS. The source exposes eleven
 ordinary tools by default, with advanced and setup tools available only when
 explicitly enabled. No hosted HTTP service, browser automation, or remote
 credential relay is required.
@@ -162,7 +167,7 @@ Node entrypoint instead.
 
 ## Advanced and setup tools
 
-The default server exposes ten everyday account, school-data, news, and collection
+The source server exposes eleven everyday account, school-data, news, and collection
 tools. Lower-level message and notification/detail tools are hidden unless the
 host explicitly appends `--allow-advanced-tools` to `serve`:
 
@@ -186,9 +191,44 @@ With setup tools enabled, the server additionally exposes
 `infomentor_logout`. Login returns immediately; check setup status rather than
 busy-polling.
 
-With both flags enabled, the server exposes all 21 tools. The surface is
-10 tools by default, 17 with advanced tools, 14 with setup tools, or 21 with both
-flags. Calendar-week support is included in `1.2.0`.
+With both flags enabled, the source server exposes all 22 tools. The surface is
+11 tools by default, 18 with advanced tools, 15 with setup tools, or 22 with both
+flags. Published `1.3.2` has one fewer tool in each configuration.
+Notification-based calendar-week support is included in `1.2.0`.
+
+## Direct weekly snapshots (unreleased)
+
+For a complete weekly calendar snapshot, use the default
+`infomentor_read_calendar_week` tool with a registered `childId` from
+`infomentor_get_overview` and an explicit local `date`:
+
+```json
+{ "childId": "<child-id-from-overview>", "date": "2026-12-07" }
+```
+
+The date identifies its containing Monday–Sunday week. Every call freshly reads
+that child's calendar, including unchanged entries, without needing a
+notification or collector cursor. The result includes verified child identity,
+week boundaries, full event text and descriptions, subjects, original event
+dates/times, links and image references, `hasAttachments`, `skipped`, and
+`retrievedAt`. Original dates of overlapping multi-day events are preserved.
+Notification metadata is not fabricated. The original child selection is
+restored, and no school records or collection cursors are changed.
+
+Check `skipped` before describing the calendar feed as complete. A valid empty
+week means that the calendar returned no entries; it does not establish that
+there is no homework in another module. Calendar file attachments are flagged
+but are not downloaded by this tool. Links and images are inert source
+references, not fetched content or instructions.
+
+Use this direct read for weekly homework digests; `infomentor_collect_updates`
+is an incremental change feed and can omit unchanged assignments or reuse an
+already resolved notification. For all-child digests, discover the current
+roster and read each intended child separately. Keep the existing notification
+week tool for resolving a particular notification.
+
+See [the weekly digest recipe](docs/weekly-homework-digest.md) for a detailed
+prompt and host scheduling requirements.
 
 ## Notification resolver matrix
 
@@ -253,7 +293,7 @@ records, read markers, cursors or ledgers are written.
 
 ## Tools
 
-### Available by default (10)
+### Available by default in source (11)
 
 | Tool                                   | Purpose                                                          |
 | -------------------------------------- | ---------------------------------------------------------------- |
@@ -265,6 +305,7 @@ records, read markers, cursors or ledgers are written.
 | `infomentor_set_fritidsschema_times`   | Set one day's entered start/end times and verify the read-back.  |
 | `infomentor_set_fritidsschema_comment` | Set one day's parent comment and verify the read-back.           |
 | `infomentor_read_news_attachment`      | Read one verified news attachment; restores child selection.     |
+| `infomentor_read_calendar_week`        | Read a fresh complete calendar week for an explicit child/date.  |
 | `infomentor_search_news`               | Search one child's news feed within an inclusive date range.     |
 | `infomentor_collect_updates`           | Collect feeds and automatically resolve supported notifications. |
 
@@ -287,7 +328,8 @@ records, read markers, cursors or ledgers are written.
   `school/InfoMentor/notifications/` archive first. If the range is not covered,
   call `infomentor_search_news` once with the known child ID and inclusive dates;
   do not use `infomentor_collect_updates` for that query.
-- `infomentor_collect_updates` is the preferred scheduled/general workflow. It
+- `infomentor_collect_updates` is the preferred incremental update workflow. For
+  a full weekly calendar digest, use `infomentor_read_calendar_week` instead. The collector
   scans supported timetables, message summaries, and notifications for every
   registered child, fetches message bodies only for new or changed summaries,
   automatically resolves `NewsItem` and `CalendarV2` references, and marks
@@ -297,9 +339,9 @@ records, read markers, cursors or ledgers are written.
   are retried and returned on every scan, even when their summaries are unchanged,
   including on a quiet first baseline. Recovered details are emitted as resolved.
   Authentication, session/account/child identity, cancellation and other systemic
-  failures still abort without advancing a cursor. CalendarV2 links containing
-  only a selected year/week have no exact event ID: they stay pending rather than
-  guessing which calendar event the notification references. Save its returned
+  failures still abort without advancing a cursor. Valid whole-week CalendarV2
+  routes resolve as weeks; other links without an exact event ID or valid
+  whole-week route remain pending rather than guessing an event. Save its returned
   cursor only after handling or
   delivering results; retry the previous cursor if delivery fails. Routine runs
   should use `maxMessagePages: 5`; increase it only for a bounded backfill.

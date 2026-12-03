@@ -66,12 +66,13 @@ test("combined setup and advanced stdio surface keeps every tool tier explicit",
       }),
     );
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 21);
-    assert.equal(new Set(tools.map((t) => t.name)).size, 21);
+    assert.equal(tools.length, 22);
+    assert.equal(new Set(tools.map((t) => t.name)).size, tools.length);
     for (const name of [
       "infomentor_get_attendance_detail",
       "infomentor_login",
       "infomentor_collect_updates",
+      "infomentor_read_calendar_week",
     ])
       assert.ok(tools.some((t) => t.name === name));
   } finally {

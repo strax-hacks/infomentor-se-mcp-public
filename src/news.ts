@@ -243,6 +243,17 @@ function walkContent(
   }
 }
 
+/** Retain inert HTTP(S) references without following them or rendering source HTML. */
+export function extractContentReferences(content: string): {
+  links: Array<{ text: string; href: string }>;
+  images: Array<{ text: string; href: string }>;
+} {
+  const links: Array<{ text: string; href: string }> = [];
+  const images: Array<{ text: string; href: string }> = [];
+  walkContent(parseDocument(content).children as unknown as HtmlNode[], links, images);
+  return { links, images };
+}
+
 function attachmentLink(value: unknown): { text: string; href: string } | undefined {
   if (!value || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
