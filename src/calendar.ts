@@ -1,5 +1,6 @@
 import { parseDocument } from "htmlparser2";
 import { z } from "zod";
+import { extractContentReferences } from "./news.js";
 import { InfoMentorError, notificationSchema } from "./session.js";
 
 const positiveInteger = z
@@ -26,6 +27,17 @@ export const calendarEventRequestSchema = z
   .strict();
 
 export type CalendarEventRequest = z.input<typeof calendarEventRequestSchema>;
+
+export const calendarWeekReadRequestSchema = z
+  .object({
+    /** Registered child ID from infomentor_get_overview. */
+    childId: z.string().min(1).max(1024),
+    /** Local calendar date in the requested Monday–Sunday week. */
+    date: z.iso.date(),
+  })
+  .strict();
+
+export type CalendarWeekReadRequest = z.input<typeof calendarWeekReadRequestSchema>;
 
 const calendarSubjectSchema = z
   .object({
@@ -147,8 +159,7 @@ const calendarEventSubjectSchema = z.object({
   title: z.string(),
 });
 
-export const calendarEventSchema = z.object({
-  notification: notificationSchema,
+export const calendarEventContentSchema = z.object({
   eventId: z.number().int().positive(),
   childId: z.string().min(1),
   title: z.string(),
@@ -172,7 +183,32 @@ export const calendarEventSchema = z.object({
   retrievedAt: z.iso.datetime(),
 });
 
+export type CalendarEventContent = z.infer<typeof calendarEventContentSchema>;
+
+export const calendarEventSchema = z.object({
+  notification: notificationSchema,
+  ...calendarEventContentSchema.shape,
+});
+
 export type CalendarEvent = z.infer<typeof calendarEventSchema>;
+
+const calendarContentReferenceSchema = z.object({ text: z.string(), href: z.string().min(1) });
+export const calendarWeekEntrySchema = calendarEventContentSchema.extend({
+  links: z.array(calendarContentReferenceSchema),
+  images: z.array(calendarContentReferenceSchema),
+});
+export type CalendarWeekEntry = z.infer<typeof calendarWeekEntrySchema>;
+
+export const calendarWeekReadSchema = z.object({
+  kind: z.literal("calendar_week"),
+  childId: z.string().min(1),
+  startDate: z.iso.date(),
+  endDate: z.iso.date(),
+  events: z.array(calendarWeekEntrySchema),
+  skipped: z.number().int().nonnegative(),
+  retrievedAt: z.iso.datetime(),
+});
+export type CalendarWeekRead = z.infer<typeof calendarWeekReadSchema>;
 
 export const calendarWeekRequestSchema = calendarEventRequestSchema;
 export type CalendarWeekRequest = z.input<typeof calendarWeekRequestSchema>;
@@ -187,6 +223,18 @@ export const calendarWeekSchema = z.object({
   retrievedAt: z.iso.datetime(),
 });
 export type CalendarWeek = z.infer<typeof calendarWeekSchema>;
+
+/** Use calendar dates, never the host timezone or a notification's publication date. */
+export function calendarWeekRangeFromDate(date: string): { startDate: string; endDate: string } {
+  const start = new Date(`${z.iso.date().parse(date)}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() || 7) - 1));
+  const end = new Date(start);
+  end.setUTCDate(start.getUTCDate() + 6);
+  return {
+    startDate: z.iso.date().parse(dateParts(start)),
+    endDate: z.iso.date().parse(dateParts(end)),
+  };
+}
 
 export function calendarWeekRangeFromNotification(url: string): {
   startDate: string;
@@ -291,17 +339,15 @@ export function calendarRangeFromNotification(
   return { startDate: dateParts(start), endDate: dateParts(end) };
 }
 
-export function buildCalendarEvent(
-  notification: z.infer<typeof notificationSchema>,
+function buildCalendarEventContent(
   row: CalendarEventRow,
   childId: string,
   skipped: number,
-): CalendarEvent {
+): CalendarEventContent {
   const text = plainCalendarText(row.text) || plainCalendarText(row.description);
   const description = plainCalendarText(row.description) || plainCalendarText(row.text);
 
-  return calendarEventSchema.parse({
-    notification,
+  return calendarEventContentSchema.parse({
     eventId: row.id,
     childId,
     title: row.title.trim(),
@@ -323,5 +369,29 @@ export function buildCalendarEvent(
     url: row.url,
     skipped,
     retrievedAt: new Date().toISOString(),
+  });
+}
+
+export function buildCalendarEvent(
+  notification: z.infer<typeof notificationSchema>,
+  row: CalendarEventRow,
+  childId: string,
+  skipped: number,
+): CalendarEvent {
+  return calendarEventSchema.parse({
+    ...buildCalendarEventContent(row, childId, skipped),
+    notification,
+  });
+}
+
+export function buildCalendarWeekEntry(
+  row: CalendarEventRow,
+  childId: string,
+  skipped: number,
+): CalendarWeekEntry {
+  const references = extractContentReferences([...new Set([row.text, row.description])].join("\n"));
+  return calendarWeekEntrySchema.parse({
+    ...buildCalendarEventContent(row, childId, skipped),
+    ...references,
   });
 }

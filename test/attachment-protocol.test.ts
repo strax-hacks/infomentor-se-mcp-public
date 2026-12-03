@@ -15,7 +15,7 @@ test("attachment registration exposes typed read-only tool through fresh stdio",
       }),
     );
     const { tools } = await client.listTools();
-    expect(tools.length).toBe(10);
+    expect(tools.length).toBe(11);
     const attachmentTool = tools.find((tool) => tool.name === "infomentor_read_news_attachment");
     expect(attachmentTool?.annotations?.readOnlyHint).toBe(true);
     expect(attachmentTool?.outputSchema).toBeDefined();

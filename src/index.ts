@@ -69,13 +69,21 @@ export type { NewsItemRequest, NewsItem } from "./news.js";
 
 export {
   calendarEventRequestSchema,
+  calendarEventContentSchema,
   calendarEventSchema,
   calendarWeekRequestSchema,
   calendarWeekSchema,
+  calendarWeekReadRequestSchema,
+  calendarWeekReadSchema,
+  calendarWeekEntrySchema,
 } from "./calendar.js";
 export type {
   CalendarEventRequest,
+  CalendarEventContent,
   CalendarEvent,
   CalendarWeekRequest,
   CalendarWeek,
+  CalendarWeekReadRequest,
+  CalendarWeekRead,
+  CalendarWeekEntry,
 } from "./calendar.js";

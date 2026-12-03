@@ -14,6 +14,10 @@ test("public barrel exports calendar and attendance contracts", async () => {
     "attachmentResultSchema",
     "calendarEventRequestSchema",
     "calendarEventSchema",
+    "calendarEventContentSchema",
+    "calendarWeekReadRequestSchema",
+    "calendarWeekReadSchema",
+    "calendarWeekEntrySchema",
     "calendarWeekRequestSchema",
     "calendarWeekSchema",
     "attendanceDetailRequestSchema",
@@ -57,6 +61,7 @@ test("the source MCP server speaks stdio, registers tools, and fails closed with
       "infomentor_get_fritidsschema",
       "infomentor_get_fritidsschema_comment",
       "infomentor_get_overview",
+      "infomentor_read_calendar_week",
       "infomentor_read_news_attachment",
       "infomentor_search_news",
       "infomentor_select_child",
@@ -65,6 +70,16 @@ test("the source MCP server speaks stdio, registers tools, and fails closed with
       "infomentor_set_fritidsschema_times",
     ]);
     assert.ok(tools.every((tool) => tool.outputSchema));
+    const calendarWeek = tools.find((tool) => tool.name === "infomentor_read_calendar_week");
+    assert.equal(calendarWeek?.annotations?.readOnlyHint, true);
+    const calendarInput = calendarWeek?.inputSchema as {
+      required?: string[];
+      properties?: Record<string, unknown>;
+    };
+    assert.deepEqual(calendarInput.required?.toSorted(), ["childId", "date"]);
+    assert.ok(!calendarInput.properties?.notificationId);
+    assert.match(JSON.stringify(calendarWeek?.outputSchema), /"links"/);
+    assert.doesNotMatch(JSON.stringify(calendarWeek?.outputSchema), /"notification"/);
     const commentRead = tools.find((tool) => tool.name === "infomentor_get_fritidsschema_comment");
     assert.equal(commentRead?.annotations?.readOnlyHint, false);
     assert.equal(commentRead?.annotations?.destructiveHint, false);
@@ -99,6 +114,12 @@ test("the source MCP server speaks stdio, registers tools, and fails closed with
     const overview = await client.callTool({ name: "infomentor_get_overview", arguments: {} });
     assert.equal(overview.isError, true);
     assert.equal(overview.structuredContent, undefined);
+    const calendar = await client.callTool({
+      name: "infomentor_read_calendar_week",
+      arguments: { childId: "synthetic-child", date: "2026-12-07" },
+    });
+    assert.equal(calendar.isError, true);
+    assert.equal(calendar.structuredContent, undefined);
   } finally {
     await client.close();
     await rm(directory, { recursive: true, force: true });
@@ -141,6 +162,7 @@ test("advanced notification and message tools are opt-in", async () => {
       "infomentor_get_news_item",
       "infomentor_get_notifications",
       "infomentor_get_overview",
+      "infomentor_read_calendar_week",
       "infomentor_read_news_attachment",
       "infomentor_search_news",
       "infomentor_select_child",
@@ -207,7 +229,7 @@ test("setup tools remain independently opt-in", async () => {
     await client.connect(transport);
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name);
-    assert.equal(names.length, 14);
+    assert.equal(names.length, 15);
     assert.ok(names.includes("infomentor_login"));
     assert.ok(names.includes("infomentor_logout"));
     assert.ok(!names.includes("infomentor_get_notifications"));
