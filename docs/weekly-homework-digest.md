@@ -1,9 +1,8 @@
 # Detailed weekly homework digest
 
-This recipe uses `infomentor_read_calendar_week` from the unreleased source
-version. The published `1.3.2` package cannot perform a direct child/date week
-read. Updating repository files does not upgrade a running MCP process or create
-a scheduled job.
+This recipe uses `infomentor_read_calendar_week`, available from version `1.4.0`.
+Earlier packages cannot perform a direct child/date week read. Updating repository
+files does not upgrade a running MCP process or create a scheduled job.
 
 ## Readiness and schedule
 

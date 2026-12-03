@@ -8,7 +8,21 @@ import { InfoMentorClient } from "../src/client.js";
 import { captureSession, writeSession } from "../src/session.js";
 
 for (const type of ["AbsenceRecorded", "LeaveRequestUpdated"] as const) {
-  for (const failure of ["none", "missing", "malformed", "drift", "pagination"] as const) {
+  for (const failure of [
+    "none",
+    "missing",
+    "malformed",
+    "drift",
+    "pagination",
+    "string-minutes",
+    "negative-sentinels",
+    "negative-only",
+  ] as const) {
+    if (
+      type === "LeaveRequestUpdated" &&
+      ["string-minutes", "negative-sentinels", "negative-only"].includes(failure)
+    )
+      continue;
     test(`${type} exact detail read restores child (missing=${failure})`, async () => {
       const directory = await mkdtemp(join(tmpdir(), "infomentor-attendance-"));
       const sessionFile = join(directory, "session.json");
@@ -66,7 +80,7 @@ for (const type of ["AbsenceRecorded", "LeaveRequestUpdated"] as const) {
                   comment: "Detail",
                   registeredByName: null,
                   establishmentName: null,
-                  minutes: null,
+                  minutes: failure === "string-minutes" ? "45" : null,
                   halfDaysCount: null,
                 }
               : {
@@ -92,6 +106,14 @@ for (const type of ["AbsenceRecorded", "LeaveRequestUpdated"] as const) {
             assert.deepEqual(JSON.parse(String(init?.body)), { page: reads, pageSize: 100 });
             if (failure === "drift") selected = "child-2";
             if (failure === "malformed") return Response.json({ items: [{ id: 42 }], more: false });
+            if (failure === "negative-sentinels" || failure === "negative-only")
+              return Response.json({
+                items: [
+                  { ...row, id: -1, minutes: null },
+                  ...(failure === "negative-only" ? [] : [row]),
+                ],
+                more: false,
+              });
             if (failure === "pagination" && reads === 1)
               return Response.json({ items: [{ ...row, id: 41 }], more: true });
             return Response.json({ items: failure === "missing" ? [] : [row], more: false });
@@ -104,10 +126,10 @@ for (const type of ["AbsenceRecorded", "LeaveRequestUpdated"] as const) {
         },
       });
       try {
-        if (["missing", "malformed", "drift"].includes(failure))
+        if (["missing", "malformed", "drift", "negative-only"].includes(failure))
           await assert.rejects(client.getAttendanceDetail({ notificationId: 11 }), {
             code:
-              failure === "missing"
+              failure === "missing" || failure === "negative-only"
                 ? "NOT_FOUND"
                 : failure === "drift"
                   ? "INVALID_SESSION"
@@ -118,6 +140,8 @@ for (const type of ["AbsenceRecorded", "LeaveRequestUpdated"] as const) {
           assert.equal(result.record.id, 42);
           assert.equal(result.childId, "child-1");
           assert.equal(result.notification.id, 11);
+          if (result.kind === "absence" && failure === "string-minutes")
+            assert.equal(result.record.minutes, "45");
         }
         assert.equal(selected, "child-2");
         assert.equal(reads, failure === "pagination" && type === "AbsenceRecorded" ? 2 : 1);

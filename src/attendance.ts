@@ -16,7 +16,7 @@ export const absenceRecordSchema = z.object({
   comment: text,
   registeredByName: text,
   establishmentName: text,
-  minutes: z.number().nullable(),
+  minutes: z.union([z.number(), z.string()]).nullable(),
   halfDaysCount: z.number().nullable(),
 });
 export const leaveRequestRecordSchema = z.object({
@@ -38,7 +38,9 @@ export const leaveRequestRecordSchema = z.object({
   secondaryApprovalText: z.string(),
 });
 export const attendancePageSchema = z.object({
-  items: z.array(absenceRecordSchema),
+  // List rows can carry negative provider IDs; only exact positive references
+  // may resolve through absenceRecordSchema at the public detail boundary.
+  items: z.array(absenceRecordSchema.extend({ id: z.number().int().safe() })),
   more: z.boolean(),
 });
 export const leaveRequestListSchema = z.array(leaveRequestRecordSchema);

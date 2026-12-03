@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - Add default read-only `infomentor_read_calendar_week` for an explicit registered
   child and local date. Read the containing Monday–Sunday calendar afresh,
@@ -11,8 +11,10 @@
   Calendar attachment downloads remain unsupported and are explicitly documented.
 - Document a detailed weekly homework digest workflow, including fresh reads for
   unchanged assignments, source coverage, and host-owned scheduling/delivery.
-- Source tool surface: 11 default, 18 advanced, 15 setup, 22 combined. No npm
-  release or schedule is activated by these source changes.
+- Tool surface: 11 default, 18 advanced, 15 setup, 22 combined. Scheduling and
+  delivery remain the MCP host's responsibility; no schedule is activated.
+- Preserve provider string-valued attendance minutes and tolerate negative
+  sentinel IDs in list responses without accepting them as detail references.
 
 ## 1.3.2
 

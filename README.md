@@ -1,10 +1,8 @@
 # InfoMentor MCP
 
-Current release: `1.3.2`. See [CHANGELOG.md](CHANGELOG.md) for release notes.
+Current release: `1.4.0`. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
-The source checkout includes an **unreleased** direct calendar-week reader.
-Published `1.3.2` supports notification-based weeks only; the new default tool
-described below requires the updated source until the next package release.
+Version `1.4.0` includes direct calendar-week reads for weekly homework digests.
 
 A local MCP server for Swedish InfoMentor parent accounts. It uses InfoMentor's
 HTTPS endpoints directly; it does not use Playwright, browser automation, or a
@@ -65,8 +63,8 @@ are required; Bun is not required.
 First verify the package from a terminal:
 
 ```sh
-npx -y infomentor-se-mcp@1.3.2 --version
-npx -y infomentor-se-mcp@1.3.2 --help
+npx -y infomentor-se-mcp@1.4.0 --version
+npx -y infomentor-se-mcp@1.4.0 --help
 ```
 
 Then add the server to the MCP host's configuration. This is the standard
@@ -77,7 +75,7 @@ stdio shape used by Claude Desktop, Cursor, Hermes, and other MCP hosts:
   "mcpServers": {
     "infomentor": {
       "command": "npx",
-      "args": ["-y", "infomentor-se-mcp@1.3.2"],
+      "args": ["-y", "infomentor-se-mcp@1.4.0"],
       "env": {
         "INFOMENTOR_SE_SESSION_PATH": "/absolute/path/infomentor-session.json",
         "INFOMENTOR_SE_CREDENTIALS_FILE": "/absolute/path/credentials.json"
@@ -87,7 +85,7 @@ stdio shape used by Claude Desktop, Cursor, Hermes, and other MCP hosts:
 }
 ```
 
-Use absolute paths. The exact `@1.3.2` version keeps the host reproducible;
+Use absolute paths. The exact `@1.4.0` version keeps the host reproducible;
 change it deliberately when upgrading. `@latest` is also supported when you
 prefer automatic adoption of the newest published version.
 
@@ -100,7 +98,7 @@ MCP host after changing its command or environment.
 To expose the opt-in advanced tools, add the `serve` command and flag:
 
 ```json
-"args": ["-y", "infomentor-se-mcp@1.3.2", "serve", "--allow-advanced-tools"]
+"args": ["-y", "infomentor-se-mcp@1.4.0", "serve", "--allow-advanced-tools"]
 ```
 
 Only enable `--allow-setup-tools` when the host must expose login, setup-status,
@@ -193,10 +191,10 @@ busy-polling.
 
 With both flags enabled, the source server exposes all 22 tools. The surface is
 11 tools by default, 18 with advanced tools, 15 with setup tools, or 22 with both
-flags. Published `1.3.2` has one fewer tool in each configuration.
+flags. Versions before `1.4.0` have one fewer tool in each configuration.
 Notification-based calendar-week support is included in `1.2.0`.
 
-## Direct weekly snapshots (unreleased)
+## Direct weekly snapshots
 
 For a complete weekly calendar snapshot, use the default
 `infomentor_read_calendar_week` tool with a registered `childId` from
