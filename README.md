@@ -41,6 +41,8 @@ reporting success. Messages and notifications are read-only.
 
 ## Scope boundary
 
+NOTE: This MCP works for how my kids schools are using Infomentor - You may need to make adjustments. 
+
 This repository contains the InfoMentor MCP only. `CalendarV2` is InfoMentor's
 upstream calendar feed; it is not Google Calendar. Google Calendar credentials,
 proposal generation, synchronization, and downstream calendar writes are not part
