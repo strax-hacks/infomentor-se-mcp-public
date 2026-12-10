@@ -194,6 +194,11 @@ function newsRowDate(row: NewsListResponse["items"][number]): string | undefined
   return newsDatePart(row.publishedDate) ?? newsDatePart(row.publishedDateString);
 }
 
+type MutationContext = {
+  operation: "fritidsschema comment" | "fritidsschema times";
+  phase: "preflight" | "save" | "verification";
+};
+
 /** Reuses cookies and serializes account requests for one MCP connection. */
 export class InfoMentorClient {
   private active: { http: InfoMentorHttp; serializedSession: string } | undefined;
@@ -211,6 +216,7 @@ export class InfoMentorClient {
   private read<T>(
     read: (http: InfoMentorHttp, signal: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
+    mutation?: MutationContext,
   ): Promise<T> {
     const combined = signal
       ? AbortSignal.any([signal, this.lifetime.signal])
@@ -219,20 +225,16 @@ export class InfoMentorClient {
     // A local queue preserves call order; the file lock also excludes other MCP processes.
     const result = this.pending.then(async () => {
       throwIfAborted(combined);
-
       if (this.closed)
         throw new InfoMentorError("CANCELLED", "This InfoMentor client has been closed.");
-
       if (this.setup || this.loggingOut)
         throw new InfoMentorError(
           "OPERATION_IN_PROGRESS",
           "Account setup is in progress. Check infomentor_setup_status before reading school data.",
         );
       const file = sessionPath(this.options.sessionFile);
-
       return withSessionLock(file, combined, async () => {
         let saved = await readSession(file);
-
         if (this.active?.serializedSession !== JSON.stringify(saved))
           this.active = {
             http: httpFromSession(saved, this.options.fetch),
@@ -240,67 +242,109 @@ export class InfoMentorClient {
           };
         let http = this.active.http;
         let preserveSession = false;
+        const run = async (activeHttp: InfoMentorHttp): Promise<T> => {
+          try {
+            const output = await read(activeHttp, combined);
+            throwIfAborted(combined);
+            return output;
+          } catch (cause) {
+            if (!mutation || mutation.phase === "preflight") throw cause;
+            const original = cause instanceof InfoMentorError ? cause : undefined;
+            const error = new InfoMentorError(
+              original?.code ?? "UNEXPECTED_PAGE",
+              `InfoMentor ${mutation.operation} ${mutation.phase} failed (${original?.code ?? "UNEXPECTED_PAGE"}). ${original?.message ?? "Unexpected operation failure."} The write may have been stored; read the exact record before retrying. No automatic retry or login was attempted after submission.`,
+              original?.retryAfterMs,
+            );
+            error.cause = cause;
+            throw error;
+          }
+        };
+        const execute = async (): Promise<T> => {
+          try {
+            // A validated parent page proves authentication and is reused below.
+            const parent = await http.readParent(combined);
+            if (saved.accountId && parent.account.currentUser.id !== saved.accountId)
+              throw new InfoMentorError(
+                "INVALID_SESSION",
+                "The saved session no longer matches its verified account. Sign in explicitly before continuing.",
+              );
+            saved = await this.saveActive(http, saved, combined);
+            return await run(http);
+          } catch (cause) {
+            if (mutation && mutation.phase !== "preflight") throw cause;
+            if (!(cause instanceof InfoMentorError) || cause.code !== "LOGIN_REQUIRED") throw cause;
+            preserveSession = true;
+            if (!hasConfiguredCredentials(this.options)) throw cause;
+            const accountId = saved.accountId ?? http.parent?.account.currentUser.id;
+            if (!accountId)
+              throw new InfoMentorError(
+                "LOGIN_REQUIRED",
+                "This older session expired before its account could be verified. Call infomentor_login once to enable automatic authentication refresh.",
+              );
+            const selectedChildId = saved.selectedChildId;
+            let candidate: InfoMentorHttp;
+            try {
+              candidate = await createAuthenticatedHttp({
+                ...this.options,
+                signal: combined,
+                timeoutMs: 60_000,
+              });
+            } catch (renewalCause) {
+              throwIfAborted(combined);
+              const renewal = renewalCause instanceof InfoMentorError ? renewalCause : undefined;
+              const error = new InfoMentorError(
+                cause.code,
+                `InfoMentor ${mutation ? `${mutation.operation} preflight` : "read"} failed (${cause.code}); authentication refresh also failed (${renewal?.code ?? "UNEXPECTED_PAGE"}). The original failure was not a password check. The previous session was kept.`,
+                renewal?.retryAfterMs,
+              );
+              error.cause = cause;
+              throw error;
+            }
+            if (candidate.parent?.account.currentUser.id !== accountId)
+              throw new InfoMentorError(
+                "LOGIN_REQUIRED",
+                "The configured credentials belong to a different InfoMentor account. The previous session was kept. Correct the private credentials or explicitly sign in to change accounts.",
+              );
+            if (selectedChildId) await candidate.readParent(combined, selectedChildId);
+            saved = await this.saveActive(candidate, saved, combined);
+            http = candidate;
+            preserveSession = false;
+            // Only reads and mutation preflight may renew and run once more.
+            return await run(http);
+          }
+        };
 
+        let outcome: { ok: true; value: T } | { ok: false; error: unknown };
         try {
-          // A validated parent page already proves authentication and is reused by the read below.
-          const parent = await http.readParent(combined);
-
-          if (saved.accountId && parent.account.currentUser.id !== saved.accountId)
-            throw new InfoMentorError(
-              "INVALID_SESSION",
-              "The saved session no longer matches its verified account. Sign in explicitly before continuing.",
-            );
-          saved = await this.saveActive(http, saved, combined);
-          const output = await read(http, combined);
-          throwIfAborted(combined);
-
-          return output;
-        } catch (cause) {
-          if (!(cause instanceof InfoMentorError) || cause.code !== "LOGIN_REQUIRED") throw cause;
-          preserveSession = true;
-
-          if (!hasConfiguredCredentials(this.options)) throw cause;
-          const accountId = saved.accountId ?? http.parent?.account.currentUser.id;
-
-          if (!accountId)
-            throw new InfoMentorError(
-              "LOGIN_REQUIRED",
-              "This older session expired before its account could be verified. Call infomentor_login once to enable automatic authentication refresh.",
-            );
-          const selectedChildId = saved.selectedChildId;
-
-          const candidate = await createAuthenticatedHttp({
-            ...this.options,
-            signal: combined,
-            timeoutMs: 60_000,
-          });
-
-          if (candidate.parent?.account.currentUser.id !== accountId)
-            throw new InfoMentorError(
-              "LOGIN_REQUIRED",
-              "The configured credentials belong to a different InfoMentor account. The previous session was kept. Correct the private credentials or explicitly sign in to change accounts.",
-            );
-
-          if (selectedChildId) await candidate.readParent(combined, selectedChildId);
-          saved = await this.saveActive(candidate, saved, combined);
-          http = candidate;
-          preserveSession = false;
-          // Only confirmed authentication expiry replays a read, once. Other failures propagate.
-          const output = await read(http, combined);
-          throwIfAborted(combined);
-
-          return output;
-        } finally {
-          if (!preserveSession && !combined.aborted) await this.saveActive(http, saved, combined);
+          outcome = { ok: true, value: await execute() };
+        } catch (error) {
+          outcome = { ok: false, error };
         }
+        if (!preserveSession && !combined.aborted) {
+          try {
+            await this.saveActive(http, saved, combined);
+          } catch (cause) {
+            // Persistence must never replace a failed/possibly submitted operation.
+            if (outcome.ok) {
+              const error = new InfoMentorError(
+                "SESSION_PERSISTENCE_FAILED",
+                mutation && mutation.phase !== "preflight"
+                  ? `InfoMentor ${mutation.operation} session persistence failed. The write was verified, but the refreshed session could not be saved. Read the exact record before retrying; do not repeat the write automatically.`
+                  : "InfoMentor read completed, but the refreshed session could not be saved. Read the exact record before retrying.",
+              );
+              error.cause = cause;
+              outcome = { ok: false, error };
+            }
+          }
+        }
+        if (!outcome.ok) throw outcome.error;
+        return outcome.value;
       });
     });
-
     this.pending = result.then(
       () => undefined,
       () => undefined,
     );
-
     return result;
   }
 
@@ -483,116 +527,123 @@ export class InfoMentorClient {
     signal?: AbortSignal,
   ): Promise<FritidsschemaTimesResult> {
     const input = fritidsschemaTimesRequestSchema.parse(request);
+    const mutation: MutationContext = { operation: "fritidsschema times", phase: "preflight" };
 
-    return this.read(async (http, activeSignal) => {
-      const parent = await http.readParent(activeSignal, input.childId);
+    return this.read(
+      async (http, activeSignal) => {
+        const parent = await http.readParent(activeSignal, input.childId);
 
-      if (!parent.apps.some((app) => app.codeName === "timeregistration"))
-        throw new InfoMentorError(
-          "INVALID_CONFIGURATION",
-          "This InfoMentor account does not provide a fritidsschema.",
-        );
+        if (!parent.apps.some((app) => app.codeName === "timeregistration"))
+          throw new InfoMentorError(
+            "INVALID_CONFIGURATION",
+            "This InfoMentor account does not provide a fritidsschema.",
+          );
 
-      const registrations = await http.readAppData(
-        "TimeRegistration/TimeRegistration/GetTimeRegistrations/",
-        {
-          date: input.date,
-          showNextWeekIfNoMoreSchoolDays: "true",
-        },
-        timeRegistrationsResponseSchema,
-        activeSignal,
-      );
-
-      const day = registrations.days.find((item) => datePart(item.date) === input.date);
-
-      if (!day)
-        throw new InfoMentorError(
-          "INVALID_CONFIGURATION",
-          "No fritidsschema entry was found for the requested date.",
-        );
-
-      if (!day.canEdit || day.isLocked || day.isSchoolClosed)
-        throw new InfoMentorError(
-          "INVALID_CONFIGURATION",
-          "The fritidsschema times cannot be edited for the requested date.",
-        );
-
-      const expectedEndDate = addLocalDate(input.date, input.endTimeNextDay ? 1 : 0);
-      const currentStartDate = day.startDateTime ? datePart(day.startDateTime) : undefined;
-      const currentEndDate = day.endDateTime ? datePart(day.endDateTime) : undefined;
-
-      const alreadyMatches =
-        !day.onLeave &&
-        currentStartDate === input.date &&
-        currentEndDate === expectedEndDate &&
-        timePart(day.startDateTime) === input.startTime &&
-        timePart(day.endDateTime) === input.endTime;
-
-      if (!alreadyMatches) {
-        const saved = await http.writeJsonAppData(
-          "TimeRegistration/TimeRegistration/SaveTimeRegistrations/",
-          buildSaveTimeRegistrationsPayload(day, input),
-          saveTimeRegistrationsResponseSchema,
+        const registrations = await http.readAppData(
+          "TimeRegistration/TimeRegistration/GetTimeRegistrations/",
+          {
+            date: input.date,
+            showNextWeekIfNoMoreSchoolDays: "true",
+          },
+          timeRegistrationsResponseSchema,
           activeSignal,
         );
 
-        if (!saved.success)
+        const day = registrations.days.find((item) => datePart(item.date) === input.date);
+
+        if (!day)
+          throw new InfoMentorError(
+            "INVALID_CONFIGURATION",
+            "No fritidsschema entry was found for the requested date.",
+          );
+
+        if (!day.canEdit || day.isLocked || day.isSchoolClosed)
+          throw new InfoMentorError(
+            "INVALID_CONFIGURATION",
+            "The fritidsschema times cannot be edited for the requested date.",
+          );
+
+        const expectedEndDate = addLocalDate(input.date, input.endTimeNextDay ? 1 : 0);
+        const currentStartDate = day.startDateTime ? datePart(day.startDateTime) : undefined;
+        const currentEndDate = day.endDateTime ? datePart(day.endDateTime) : undefined;
+
+        const alreadyMatches =
+          !day.onLeave &&
+          currentStartDate === input.date &&
+          currentEndDate === expectedEndDate &&
+          timePart(day.startDateTime) === input.startTime &&
+          timePart(day.endDateTime) === input.endTime;
+
+        if (!alreadyMatches) {
+          mutation.phase = "save";
+          const saved = await http.writeJsonAppData(
+            "TimeRegistration/TimeRegistration/SaveTimeRegistrations/",
+            buildSaveTimeRegistrationsPayload(day, input),
+            saveTimeRegistrationsResponseSchema,
+            activeSignal,
+          );
+
+          if (!saved.success)
+            throw new InfoMentorError(
+              "UNEXPECTED_PAGE",
+              "InfoMentor did not save the fritidsschema times.",
+            );
+        }
+
+        if (!alreadyMatches) mutation.phase = "verification";
+        const verifiedRegistrations = await http.readAppData(
+          "TimeRegistration/TimeRegistration/GetTimeRegistrations/",
+          {
+            date: input.date,
+            showNextWeekIfNoMoreSchoolDays: "true",
+          },
+          timeRegistrationsResponseSchema,
+          activeSignal,
+        );
+
+        const verifiedDay = verifiedRegistrations.days.find(
+          (item) => datePart(item.date) === input.date,
+        );
+
+        if (!verifiedDay)
           throw new InfoMentorError(
             "UNEXPECTED_PAGE",
-            "InfoMentor did not save the fritidsschema times.",
+            "InfoMentor reported success but the fritidsschema times could not be verified.",
           );
-      }
 
-      const verifiedRegistrations = await http.readAppData(
-        "TimeRegistration/TimeRegistration/GetTimeRegistrations/",
-        {
+        const verifiedStartDateTime = verifiedDay.startDateTime;
+        const verifiedEndDateTime = verifiedDay.endDateTime;
+
+        if (
+          verifiedDay.onLeave ||
+          verifiedStartDateTime === null ||
+          verifiedEndDateTime === null ||
+          datePart(verifiedStartDateTime) !== input.date ||
+          datePart(verifiedEndDateTime) !== expectedEndDate ||
+          timePart(verifiedStartDateTime) !== input.startTime ||
+          timePart(verifiedEndDateTime) !== input.endTime
+        )
+          throw new InfoMentorError(
+            "UNEXPECTED_PAGE",
+            "InfoMentor reported success but the fritidsschema times could not be verified.",
+          );
+
+        return {
+          childId: input.childId,
           date: input.date,
-          showNextWeekIfNoMoreSchoolDays: "true",
-        },
-        timeRegistrationsResponseSchema,
-        activeSignal,
-      );
-
-      const verifiedDay = verifiedRegistrations.days.find(
-        (item) => datePart(item.date) === input.date,
-      );
-
-      if (!verifiedDay)
-        throw new InfoMentorError(
-          "UNEXPECTED_PAGE",
-          "InfoMentor reported success but the fritidsschema times could not be verified.",
-        );
-
-      const verifiedStartDateTime = verifiedDay.startDateTime;
-      const verifiedEndDateTime = verifiedDay.endDateTime;
-
-      if (
-        verifiedDay.onLeave ||
-        verifiedStartDateTime === null ||
-        verifiedEndDateTime === null ||
-        datePart(verifiedStartDateTime) !== input.date ||
-        datePart(verifiedEndDateTime) !== expectedEndDate ||
-        timePart(verifiedStartDateTime) !== input.startTime ||
-        timePart(verifiedEndDateTime) !== input.endTime
-      )
-        throw new InfoMentorError(
-          "UNEXPECTED_PAGE",
-          "InfoMentor reported success but the fritidsschema times could not be verified.",
-        );
-
-      return {
-        childId: input.childId,
-        date: input.date,
-        timeRegistrationId: verifiedDay.timeRegistrationId,
-        startDateTime: verifiedStartDateTime,
-        endDateTime: verifiedEndDateTime,
-        startTime: input.startTime,
-        endTime: input.endTime,
-        endTimeNextDay: input.endTimeNextDay,
-        changed: !alreadyMatches,
-        verified: true,
-      };
-    }, signal);
+          timeRegistrationId: verifiedDay.timeRegistrationId,
+          startDateTime: verifiedStartDateTime,
+          endDateTime: verifiedEndDateTime,
+          startTime: input.startTime,
+          endTime: input.endTime,
+          endTimeNextDay: input.endTimeNextDay,
+          changed: !alreadyMatches,
+          verified: true,
+        };
+      },
+      signal,
+      mutation,
+    );
   }
 
   setFritidsschemaComment(
@@ -600,55 +651,62 @@ export class InfoMentorClient {
     signal?: AbortSignal,
   ): Promise<FritidsschemaCommentResult> {
     const input = fritidsschemaCommentRequestSchema.parse(request);
+    const mutation: MutationContext = { operation: "fritidsschema comment", phase: "preflight" };
 
-    return this.read(async (http, activeSignal) => {
-      const { day, comments } = await this.readFritidsschemaCommentContext(
-        http,
-        input,
-        activeSignal,
-      );
-
-      if (!comments.canEdit || comments.timesLockedBySchool)
-        throw new InfoMentorError(
-          "INVALID_CONFIGURATION",
-          "The fritidsschema comment cannot be edited for the requested date.",
+    return this.read(
+      async (http, activeSignal) => {
+        const { day, comments } = await this.readFritidsschemaCommentContext(
+          http,
+          input,
+          activeSignal,
         );
 
-      const saved = await http.writeAppData(
-        "TimeRegistration/TimeRegistration/SaveComment/",
-        buildSaveCommentFields({
+        if (!comments.canEdit || comments.timesLockedBySchool)
+          throw new InfoMentorError(
+            "INVALID_CONFIGURATION",
+            "The fritidsschema comment cannot be edited for the requested date.",
+          );
+
+        mutation.phase = "save";
+        const saved = await http.writeJsonAppData(
+          "TimeRegistration/TimeRegistration/SaveComment/",
+          buildSaveCommentFields({
+            timeRegistrationId: day.timeRegistrationId,
+            parentCommentId: comments.parentCommentId,
+            commentText: input.comment,
+          }),
+          saveCommentResponseSchema,
+          activeSignal,
+        );
+
+        if (!saved.success)
+          throw new InfoMentorError(
+            "UNEXPECTED_PAGE",
+            "InfoMentor did not save the fritidsschema comment.",
+          );
+
+        // SaveComment returns a success flag, but reading the record back is the
+        // authoritative confirmation that the school system stored the text.
+        mutation.phase = "verification";
+        const verified = await this.readFritidsschemaComments(http, day.date, activeSignal);
+
+        if (verified.userComment !== input.comment)
+          throw new InfoMentorError(
+            "UNEXPECTED_PAGE",
+            "InfoMentor reported success but the fritidsschema comment could not be verified.",
+          );
+
+        return {
+          childId: input.childId,
+          date: input.date,
           timeRegistrationId: day.timeRegistrationId,
-          parentCommentId: comments.parentCommentId,
-          commentText: input.comment,
-        }),
-        saveCommentResponseSchema,
-        activeSignal,
-      );
-
-      if (!saved.success)
-        throw new InfoMentorError(
-          "UNEXPECTED_PAGE",
-          "InfoMentor did not save the fritidsschema comment.",
-        );
-
-      // SaveComment returns a success flag, but reading the record back is the
-      // authoritative confirmation that the school system stored the text.
-      const verified = await this.readFritidsschemaComments(http, day.date, activeSignal);
-
-      if (verified.userComment !== input.comment)
-        throw new InfoMentorError(
-          "UNEXPECTED_PAGE",
-          "InfoMentor reported success but the fritidsschema comment could not be verified.",
-        );
-
-      return {
-        childId: input.childId,
-        date: input.date,
-        timeRegistrationId: day.timeRegistrationId,
-        comment: input.comment,
-        verified: true,
-      };
-    }, signal);
+          comment: input.comment,
+          verified: true,
+        };
+      },
+      signal,
+      mutation,
+    );
   }
 
   collectUpdates(request: CollectRequest = {}, signal?: AbortSignal): Promise<Collection> {

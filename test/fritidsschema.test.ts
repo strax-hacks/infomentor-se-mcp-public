@@ -83,9 +83,9 @@ test("comment payload preserves text and reuses the parent comment id", () => {
       commentText: "Barnet går hem efter skolan",
     }),
     {
-      commentId: "8001001",
+      commentId: 8001001,
       commentText: "Barnet går hem efter skolan",
-      timeRegistrationId: "7001001",
+      timeRegistrationId: 7001001,
     },
   );
 
@@ -96,9 +96,9 @@ test("comment payload preserves text and reuses the parent comment id", () => {
       commentText: "Barnet går hem efter skolan",
     }),
     {
-      commentId: "0",
+      commentId: 0,
       commentText: "Barnet går hem efter skolan",
-      timeRegistrationId: "7001002",
+      timeRegistrationId: 7001002,
     },
   );
 });

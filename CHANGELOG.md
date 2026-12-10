@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Align parent-comment saves with the current portal's JSON request body,
+  including numeric comment and time-registration identifiers.
+- Never renew authentication or replay time/comment mutations after submission
+  may have begun, including when the save succeeds but its read-back expires.
+  Report the save or verification phase and original safe error instead.
+- Retain the initiating preflight/read error when authentication renewal fails.
+- Add complete comment-client regression coverage for creation, replacement,
+  editability, failed saves, mismatched verification, and bounded safe renewal.
+
 ## 1.4.0
 
 - Add default read-only `infomentor_read_calendar_week` for an explicit registered

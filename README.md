@@ -373,6 +373,11 @@ records, read markers, cursors or ledgers are written.
 - Automatic renewal is attempted only for an expired authenticated session when
   configured credentials are available. A missing session never triggers a
   surprise login.
+- Parent-comment saves use JSON, matching the current portal. Time and comment
+  mutations may renew authentication during preflight only. Once submission may
+  have begun, errors identify the save or verification phase without renewing
+  authentication or replaying the write. Read the exact record before retrying
+  an uncertain result; a failed verification does not prove that nothing changed.
 - SSO/MFA variants, security challenges, every school's response shape, and
   long-term cookie expiry are not universally verified.
 - The POSIX source launcher has been exercised on macOS arm64. Linux and Windows
