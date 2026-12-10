@@ -1,6 +1,6 @@
 {
   "name": "infomentor-se-mcp",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Local MCP server for Swedish InfoMentor parent accounts with direct HTTP login",
   "keywords": [
     "infomentor",

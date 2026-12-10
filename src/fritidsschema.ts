@@ -214,10 +214,10 @@ export const fritidsschemaCommentResultSchema = z.object({
 
 export type FritidsschemaCommentResult = z.infer<typeof fritidsschemaCommentResultSchema>;
 
-type SaveCommentFields = {
-  commentId: string;
+export type SaveCommentFields = {
+  commentId: number;
   commentText: string;
-  timeRegistrationId: string;
+  timeRegistrationId: number;
 };
 
 export type SaveTimeRegistrationDay = Omit<
@@ -244,9 +244,9 @@ export function buildSaveCommentFields(input: {
   commentText: string;
 }): SaveCommentFields {
   return {
-    commentId: String(input.parentCommentId ?? 0),
+    commentId: input.parentCommentId ?? 0,
     commentText: input.commentText,
-    timeRegistrationId: String(input.timeRegistrationId),
+    timeRegistrationId: input.timeRegistrationId,
   };
 }
 

@@ -11,7 +11,7 @@ import {
   throwIfAborted,
   trustedUrl,
 } from "./session.js";
-import type { SaveTimeRegistrationsPayload } from "./fritidsschema.js";
+import type { SaveCommentFields, SaveTimeRegistrationsPayload } from "./fritidsschema.js";
 
 class ResponseBodyTooLargeError extends Error {
   constructor() {
@@ -397,10 +397,10 @@ export class InfoMentorHttp {
     return this.requestAppData(path, fields, schema, signal);
   }
 
-  /** InfoMentor's time-registration save endpoint consumes the app's JSON body. */
+  /** InfoMentor's time-registration and comment saves consume the app's JSON body. */
   async writeJsonAppData<TResponse>(
     path: string,
-    payload: SaveTimeRegistrationsPayload,
+    payload: SaveTimeRegistrationsPayload | SaveCommentFields,
     schema: z.ZodType<TResponse>,
     signal?: AbortSignal,
   ): Promise<TResponse> {

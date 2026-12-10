@@ -1,6 +1,6 @@
 # InfoMentor MCP
 
-Current release: `1.4.0`. See [CHANGELOG.md](CHANGELOG.md) for release notes.
+Current release: `1.4.1`. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 Version `1.4.0` includes direct calendar-week reads for weekly homework digests.
 
@@ -41,7 +41,7 @@ reporting success. Messages and notifications are read-only.
 
 ## Scope boundary
 
-NOTE: This MCP works for how my kids schools are using Infomentor - You may need to make adjustments. 
+NOTE: This MCP works for how my kids schools are using Infomentor - You may need to make adjustments.
 
 This repository contains the InfoMentor MCP only. `CalendarV2` is InfoMentor's
 upstream calendar feed; it is not Google Calendar. Google Calendar credentials,
@@ -65,8 +65,8 @@ are required; Bun is not required.
 First verify the package from a terminal:
 
 ```sh
-npx -y infomentor-se-mcp@1.4.0 --version
-npx -y infomentor-se-mcp@1.4.0 --help
+npx -y infomentor-se-mcp@1.4.1 --version
+npx -y infomentor-se-mcp@1.4.1 --help
 ```
 
 Then add the server to the MCP host's configuration. This is the standard
@@ -77,7 +77,7 @@ stdio shape used by Claude Desktop, Cursor, Hermes, and other MCP hosts:
   "mcpServers": {
     "infomentor": {
       "command": "npx",
-      "args": ["-y", "infomentor-se-mcp@1.4.0"],
+      "args": ["-y", "infomentor-se-mcp@1.4.1"],
       "env": {
         "INFOMENTOR_SE_SESSION_PATH": "/absolute/path/infomentor-session.json",
         "INFOMENTOR_SE_CREDENTIALS_FILE": "/absolute/path/credentials.json"
@@ -87,7 +87,7 @@ stdio shape used by Claude Desktop, Cursor, Hermes, and other MCP hosts:
 }
 ```
 
-Use absolute paths. The exact `@1.4.0` version keeps the host reproducible;
+Use absolute paths. The exact `@1.4.1` version keeps the host reproducible;
 change it deliberately when upgrading. `@latest` is also supported when you
 prefer automatic adoption of the newest published version.
 
@@ -100,7 +100,7 @@ MCP host after changing its command or environment.
 To expose the opt-in advanced tools, add the `serve` command and flag:
 
 ```json
-"args": ["-y", "infomentor-se-mcp@1.4.0", "serve", "--allow-advanced-tools"]
+"args": ["-y", "infomentor-se-mcp@1.4.1", "serve", "--allow-advanced-tools"]
 ```
 
 Only enable `--allow-setup-tools` when the host must expose login, setup-status,
@@ -375,6 +375,11 @@ records, read markers, cursors or ledgers are written.
 - Automatic renewal is attempted only for an expired authenticated session when
   configured credentials are available. A missing session never triggers a
   surprise login.
+- Parent-comment saves use JSON, matching the current portal. Time and comment
+  mutations may renew authentication during preflight only. Once submission may
+  have begun, errors identify the save or verification phase without renewing
+  authentication or replaying the write. Read the exact record before retrying
+  an uncertain result; a failed verification does not prove that nothing changed.
 - SSO/MFA variants, security challenges, every school's response shape, and
   long-term cookie expiry are not universally verified.
 - The POSIX source launcher has been exercised on macOS arm64. Linux and Windows
